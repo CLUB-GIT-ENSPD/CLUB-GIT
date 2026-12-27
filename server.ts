@@ -6,7 +6,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool } from 'pg';
 import { config as loadEnv } from 'dotenv';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { hashPassword, verifyPassword } from './server/passwords.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1811,6 +1810,7 @@ async function startServer() {
   // 5. VITE DEV MIDDLEWARE / STATIC DIST
   // =========================================================================
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
