@@ -674,9 +674,19 @@ async function provisionInitialAdmin(state: DbState): Promise<boolean> {
 
   const email = normalizeEmail(process.env.ADMIN_EMAIL || '');
   const password = process.env.ADMIN_PASSWORD || '';
-  if (!email.includes('@') || /\s/.test(email) || email.length > 180 || password.length < 16 || password.length > 256) {
+  const problems: string[] = [];
+  if (!email.includes('@') || /\s/.test(email) || email.length > 180) {
+    problems.push('ADMIN_EMAIL is missing or invalid');
+  }
+  if (password.length < 16) {
+    problems.push('ADMIN_PASSWORD is missing or shorter than 16 characters');
+  } else if (password.length > 256) {
+    problems.push('ADMIN_PASSWORD is longer than 256 characters');
+  }
+  if (problems.length > 0) {
+    const environment = process.env.VERCEL_ENV || 'unknown';
     throw new Error(
-      'Configure a valid ADMIN_EMAIL and an ADMIN_PASSWORD between 16 and 256 characters before starting with an empty PostgreSQL database.'
+      `Admin bootstrap configuration invalid: ${problems.join('; ')}. Vercel environment: ${environment}. Values are not logged.`
     );
   }
   const existingAdmin = state.users.find(
