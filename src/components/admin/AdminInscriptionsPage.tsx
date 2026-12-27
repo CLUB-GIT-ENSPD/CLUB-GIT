@@ -1,91 +1,350 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { Pole } from '../../types';
+import { apiRequest } from '../../lib/api';
 import { Avatar } from '../ui/Avatar';
-import { Check, X, UserCheck, Phone, Mail } from 'lucide-react';
+import { AlertCircle, Check, Copy, Link2, UserPlus } from 'lucide-react';
+
+const POLES: Pole[] = [
+  'Dev & Cloud',
+  'IA & Data Science',
+  'Réseaux & Télécoms',
+  'Systèmes Embarqués',
+  'Cybersécurité',
+];
+
+const LEVELS = [
+  'GIT 1',
+  'GIT 2',
+  'GIT 3',
+  'GIT 4',
+  'GIT 5',
+  'Télécoms 1',
+  'Télécoms 2',
+  'Télécoms 3',
+  'Télécoms 4',
+  'Télécoms 5',
+];
+
+const inputClass =
+  'w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white';
+
+interface MemberForm {
+  name: string;
+  email: string;
+  telephone: string;
+  matricule: string;
+  level: string;
+  pole: Pole;
+}
+
+const EMPTY_FORM: MemberForm = {
+  name: '',
+  email: '',
+  telephone: '',
+  matricule: '',
+  level: 'GIT 1',
+  pole: 'Dev & Cloud',
+};
 
 export const AdminInscriptionsPage: React.FC = () => {
-  const {
-    adminInscriptions,
-    refreshAdminData,
-    validateInscription,
-    rejectInscription,
-  } = useApp();
+  const { adminInscriptions, refreshAdminData } = useApp();
+  const [creatingFor, setCreatingFor] = useState<string | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [form, setForm] = useState<MemberForm>(EMPTY_FORM);
+  const [manualForm, setManualForm] = useState<MemberForm>(EMPTY_FORM);
+  const [setupLink, setSetupLink] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    refreshAdminData();
+    void refreshAdminData();
   }, [refreshAdminData]);
+
+  const copySetupLink = async () => {
+    const fullUrl = new URL(setupLink, window.location.origin).toString();
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      setNotice('Lien copié. Transmettez-le au membre de manière privée.');
+    } catch {
+      setNotice('Copiez le lien affiché ci-dessous et transmettez-le au membre de manière privée.');
+    }
+  };
+
+  const createFromApplication = async (applicationId: string) => {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const result = await apiRequest<{ data: { setupUrl: string } }>(
+        `/admin/inscriptions/${applicationId}/creer-compte`,
+        { method: 'POST', body: JSON.stringify(form) }
+      );
+      setSetupLink(result.data.setupUrl);
+      setForm(EMPTY_FORM);
+      setCreatingFor(null);
+      await refreshAdminData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de créer le compte.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const linkExistingAccount = async (applicationId: string, userId: string) => {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await apiRequest(`/admin/inscriptions/${applicationId}/lier-compte`, {
+        method: 'PUT',
+        body: JSON.stringify({ userId }),
+      });
+      setNotice('La candidature a été liée au compte existant.');
+      await refreshAdminData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de lier ce compte.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createManually = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const result = await apiRequest<{ data: { setupUrl: string } }>('/admin/users', {
+        method: 'POST',
+        body: JSON.stringify(manualForm),
+      });
+      setSetupLink(result.data.setupUrl);
+      setManualForm(EMPTY_FORM);
+      setManualOpen(false);
+      await refreshAdminData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de créer le compte.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderProfileFields = (
+    values: MemberForm,
+    update: React.Dispatch<React.SetStateAction<MemberForm>>,
+    includeIdentity: boolean
+  ) => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+      {includeIdentity && (
+        <>
+          <label className="space-y-1">
+            <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Nom complet</span>
+            <input className={inputClass} required maxLength={120} value={values.name} onChange={e => update(prev => ({ ...prev, name: e.target.value }))} />
+          </label>
+          <label className="space-y-1">
+            <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Email</span>
+            <input className={inputClass} required type="email" maxLength={180} value={values.email} onChange={e => update(prev => ({ ...prev, email: e.target.value }))} />
+          </label>
+          <label className="space-y-1">
+            <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Téléphone</span>
+            <input className={inputClass} type="tel" maxLength={40} value={values.telephone} onChange={e => update(prev => ({ ...prev, telephone: e.target.value }))} />
+          </label>
+        </>
+      )}
+      <label className="space-y-1">
+        <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Matricule</span>
+        <input className={`${inputClass} font-mono uppercase`} required maxLength={40} value={values.matricule} onChange={e => update(prev => ({ ...prev, matricule: e.target.value.toUpperCase() }))} />
+      </label>
+      <label className="space-y-1">
+        <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Niveau</span>
+        <select className={inputClass} value={values.level} onChange={e => update(prev => ({ ...prev, level: e.target.value }))}>
+          {LEVELS.map(level => <option key={level} value={level}>{level}</option>)}
+        </select>
+      </label>
+      <label className="space-y-1">
+        <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Pôle</span>
+        <select className={inputClass} value={values.pole} onChange={e => update(prev => ({ ...prev, pole: e.target.value as Pole }))}>
+          {POLES.map(pole => <option key={pole} value={pole}>{pole}</option>)}
+        </select>
+      </label>
+    </div>
+  );
 
   return (
     <div className="space-y-5">
-      <div>
-        <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
-          Inscriptions en attente ({adminInscriptions.length})
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-          Validez les nouvelles demandes d’adhésion pour activer l’accès membre (+50 pts de bienvenue).
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+            Propositions de comptes ({adminInscriptions.length})
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Les candidatures non liées au portail apparaissent ici. Vérifiez l’identité et complétez le profil avant de créer l’accès.
+          </p>
+        </div>
+        <button
+          onClick={() => setManualOpen(value => !value)}
+          className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center justify-center gap-2"
+        >
+          <UserPlus className="w-4 h-4" />
+          Créer manuellement
+        </button>
       </div>
+
+      {(error || notice) && (
+        <div className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+          error
+            ? 'border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
+            : 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+        }`}>
+          {error ? <AlertCircle className="w-4 h-4 shrink-0" /> : <Check className="w-4 h-4 shrink-0" />}
+          <span>{error || notice}</span>
+        </div>
+      )}
+
+      {setupLink && (
+        <section className="rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/70 dark:bg-indigo-950/30 p-4 space-y-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+            <Link2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            Lien de configuration du mot de passe
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            Ce lien ne s’affiche qu’à sa création, expire dans 48 heures et ne peut être utilisé qu’une fois.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              readOnly
+              aria-label="Lien de configuration à transmettre au membre"
+              value={new URL(setupLink, window.location.origin).toString()}
+              className={`${inputClass} font-mono`}
+            />
+            <button
+              onClick={copySetupLink}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0"
+            >
+              <Copy className="w-4 h-4" />
+              Copier le lien
+            </button>
+          </div>
+        </section>
+      )}
+
+      {manualOpen && (
+        <form
+          onSubmit={createManually}
+          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4"
+        >
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Créer un membre sans candidature</h3>
+            <p className="text-xs text-slate-500 mt-1">Le compte reste en attente jusqu’à la configuration du mot de passe.</p>
+          </div>
+          {renderProfileFields(manualForm, setManualForm, true)}
+          <button
+            type="submit"
+            disabled={busy}
+            className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold"
+          >
+            {busy ? 'Création…' : 'Créer le compte et générer un lien'}
+          </button>
+        </form>
+      )}
 
       {adminInscriptions.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
-          <UserCheck className="w-6 h-6 text-emerald-500 mx-auto" />
-          <div className="text-sm font-semibold text-slate-900 dark:text-white">
-            Aucune demande en attente
-          </div>
-          <p className="text-xs text-slate-500">
-            Toutes les demandes d’inscription ont été traitées.
-          </p>
+          <Check className="w-6 h-6 text-emerald-500 mx-auto" />
+          <div className="text-sm font-semibold text-slate-900 dark:text-white">Aucune candidature à traiter</div>
+          <p className="text-xs text-slate-500">Les nouvelles candidatures du site public apparaîtront ici.</p>
         </div>
       ) : (
         <div className="space-y-3">
-          {adminInscriptions.map(applicant => (
-            <div
-              key={applicant.id}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-            >
-              <div className="flex items-start gap-3.5 min-w-0">
-                <Avatar name={applicant.name} size="md" />
-                <div className="min-w-0 space-y-1">
-                  <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {applicant.name}
-                  </div>
-                  <div className="text-xs font-mono text-slate-500 truncate">
-                    {applicant.matricule} · {applicant.level} · {applicant.pole}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 pt-0.5">
-                    <span className="inline-flex items-center gap-1 truncate">
-                      <Mail className="w-3 h-3 shrink-0" />
-                      <span>{applicant.email}</span>
-                    </span>
-                    {applicant.telephone && (
-                      <span className="inline-flex items-center gap-1 font-mono">
-                        <Phone className="w-3 h-3 shrink-0" />
-                        <span>{applicant.telephone}</span>
-                      </span>
-                    )}
-                    <span className="font-mono">Demande le {applicant.joinedDate}</span>
+          {adminInscriptions.map(applicant => {
+            const suggestedLevel = applicant.level
+              ? `${applicant.track === 'telecoms' ? 'Télécoms' : 'GIT'} ${applicant.level}`
+              : 'GIT 1';
+            const matchedLevel = LEVELS.includes(suggestedLevel) ? suggestedLevel : 'GIT 1';
+
+            return (
+              <article
+                key={applicant.id}
+                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <Avatar name={applicant.fullName} size="md" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white truncate">{applicant.fullName}</div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">{applicant.email}</div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                      {applicant.whatsapp && <span>{applicant.whatsapp}</span>}
+                      {applicant.track && <span>{applicant.track === 'telecoms' ? 'Télécoms' : 'Informatique'} · niveau {applicant.level ?? '—'}</span>}
+                      <span>Candidature du {new Date(applicant.submittedAt).toLocaleDateString('fr-FR')}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={() => rejectInscription(applicant.id)}
-                  className="min-h-[42px] flex-1 sm:flex-none px-4 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                  <span>Rejeter</span>
-                </button>
-                <button
-                  onClick={() => validateInscription(applicant.id)}
-                  className="min-h-[42px] flex-1 sm:flex-none px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>Valider</span>
-                </button>
-              </div>
-            </div>
-          ))}
+                {applicant.existingUser ? (
+                  <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 p-3 space-y-3">
+                    <p className="text-xs text-amber-800 dark:text-amber-200">
+                      Compte existant correspondant à l’email : <strong>{applicant.existingUser.name}</strong>. Confirmez le lien pour retirer cette proposition.
+                    </p>
+                    <button
+                      disabled={busy}
+                      onClick={() => void linkExistingAccount(applicant.id, applicant.existingUser!.id)}
+                      className="min-h-[38px] px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-semibold"
+                    >
+                      Lier au compte existant
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {creatingFor === applicant.id && (
+                      <div className="space-y-3">
+                        <p className="text-xs text-slate-500">
+                          Le nom et l’email proviennent de la candidature. Vérifiez les informations et complétez le profil membre.
+                        </p>
+                        {renderProfileFields(
+                          form,
+                          setForm,
+                          false
+                        )}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {creatingFor === applicant.id ? (
+                        <>
+                          <button
+                            disabled={busy}
+                            onClick={() => setCreatingFor(null)}
+                            className="min-h-[38px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                          >
+                            Annuler
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() => void createFromApplication(applicant.id)}
+                            className="min-h-[38px] px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold"
+                          >
+                            {busy ? 'Création…' : 'Créer le compte'}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setForm({ ...EMPTY_FORM, level: matchedLevel });
+                            setCreatingFor(applicant.id);
+                            setError(null);
+                          }}
+                          className="min-h-[38px] px-3 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold"
+                        >
+                          Proposer la création du compte
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

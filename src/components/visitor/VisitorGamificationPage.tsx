@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { PRIME_TIERS } from '../../data/mockData';
+import { REWARD_LEVELS } from '../../data/mockData';
 import { CheckCircle2, ArrowRight, AlertTriangle } from 'lucide-react';
 
 export const VisitorGamificationPage: React.FC = () => {
@@ -11,18 +11,18 @@ export const VisitorGamificationPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
-            Barème des points & Primes semestrielles
+            Barème des points & niveaux de récompense
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Règles transparentes d’attribution des points XP et avantages accordés par le Club GIT ENSPD.
+            Découvrez comment l’implication fait progresser les membres et débloque des avantages non monétaires.
           </p>
         </div>
 
         <button
-          onClick={() => navigate(isAuthenticated ? '/scores' : '/register')}
+          onClick={() => navigate(isAuthenticated ? '/scores' : '/login')}
           className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 shrink-0"
         >
-          <span>{isAuthenticated ? 'Voir mon classement' : 'Rejoindre le club'}</span>
+          <span>{isAuthenticated ? 'Voir mon classement' : 'Accès membre'}</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
@@ -51,9 +51,9 @@ export const VisitorGamificationPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Prime Tiers Grid */}
+      {/* Reward levels */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {PRIME_TIERS.map((tier, idx) => (
+        {REWARD_LEVELS.map((tier, idx) => (
           <div
             key={tier.id}
             className="rounded-2xl p-5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between"
@@ -67,8 +67,8 @@ export const VisitorGamificationPage: React.FC = () => {
                   {tier.requiredPoints} pts
                 </span>
               </div>
-              <div className="text-lg font-bold font-mono text-indigo-600 dark:text-indigo-400 mb-1">
-                {tier.cashRewardFCFA}
+              <div className="text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1">
+                Récompenses du niveau
               </div>
               <div className="text-[11px] font-mono text-slate-500 mb-4">
                 Assiduité minimale : {tier.minAttendance}%
@@ -89,7 +89,7 @@ export const VisitorGamificationPage: React.FC = () => {
       <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs text-slate-600 dark:text-slate-400 flex items-start gap-3">
         <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
         <span>
-          Les primes et dotations matérielles sont attribuées en fin de semestre académique aux membres actifs respectant le seuil de points et le taux d’assiduité requis.
+          Les niveaux sont débloqués en atteignant le seuil de points et le taux d’assiduité minimal. Les avantages non monétaires sont accordés selon les disponibilités du club.
         </span>
       </div>
     </div>

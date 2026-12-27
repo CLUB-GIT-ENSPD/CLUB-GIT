@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { PRIME_TIERS } from '../../data/mockData';
+import { REWARD_LEVELS } from '../../data/mockData';
 import { Avatar } from '../ui/Avatar';
 import { Search, Medal, CheckCircle2, AlertTriangle } from 'lucide-react';
 
@@ -37,10 +37,10 @@ export const RankingAndRewardsView: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
-            Classement & Primes
+            Classement & Niveaux
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Suivi des points XP, de l’assiduité et des paliers de prime semestrielle.
+            Suivez vos points, votre niveau et les avantages débloqués par votre implication.
           </p>
         </div>
 
@@ -63,7 +63,7 @@ export const RankingAndRewardsView: React.FC = () => {
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            Grille des primes
+            Niveaux & récompenses
           </button>
         </div>
       </div>
@@ -134,7 +134,7 @@ export const RankingAndRewardsView: React.FC = () => {
                               {user.name}
                             </div>
                             <div className="text-[11px] font-mono text-slate-400">
-                              {user.matricule} · {user.level}
+                              {user.rankTitle} · {user.matricule} · {user.level}
                             </div>
                           </div>
                         </div>
@@ -161,7 +161,7 @@ export const RankingAndRewardsView: React.FC = () => {
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {PRIME_TIERS.map((tier, idx) => {
+            {REWARD_LEVELS.map((tier, idx) => {
               const unlocked = currentUser.points >= tier.requiredPoints && currentUser.attendanceRate >= tier.minAttendance;
               return (
                 <div
@@ -182,8 +182,8 @@ export const RankingAndRewardsView: React.FC = () => {
                       </span>
                     </div>
 
-                    <div className="text-lg font-bold font-mono text-indigo-600 dark:text-indigo-400 mb-1">
-                      {tier.cashRewardFCFA}
+                    <div className="text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1">
+                      Récompenses du niveau
                     </div>
                     <div className="text-[11px] font-mono text-slate-500 mb-4">
                       Assiduité requise : {tier.minAttendance}%

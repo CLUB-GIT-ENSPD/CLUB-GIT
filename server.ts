@@ -2,14 +2,19 @@ import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import { Pool } from 'pg';
+import { config as loadEnv } from 'dotenv';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { hashPassword, verifyPassword } from './server/passwords.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 type Role = 'membre' | 'chef_projet' | 'censeur' | 'admin';
 type UserStatus = 'actif' | 'en_attente' | 'suspendu' | 'renvoye';
+
+loadEnv({ path: ['.env.local', '.env'], quiet: true });
 
 interface DbUser {
   id: string;
@@ -27,6 +32,15 @@ interface DbUser {
   attendanceRate: number;
   completedTasksCount: number;
   joinedDate: string;
+  sourceSubmissionId?: string;
+}
+
+interface DbSetupInvite {
+  userId: string;
+  tokenHash: string;
+  expiresAt: string;
+  createdAt: string;
+  createdBy: string;
 }
 
 interface DbState {
@@ -41,10 +55,11 @@ interface DbState {
   events: any[];
   eventRegistrations: Record<string, string[]>; // eventId -> userId[]
   candidatures: { id: string; projectId: string; userId: string; userName: string; motivation: string; status: string; createdAt: string }[];
+  setupInvites: DbSetupInvite[];
 }
 
-function hashPassword(pwd: string): string {
-  return crypto.createHash('sha256').update(pwd + '_clubgit_enspd').digest('hex');
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
 }
 
 function getRankTitle(points: number): string {
@@ -57,6 +72,8 @@ function getRankTitle(points: number): string {
 
 const DATA_DIR = path.join(__dirname, '.data');
 const DB_FILE = path.join(DATA_DIR, 'club_git_db.json');
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const SEED_DATA: DbState = {
   users: [
@@ -64,7 +81,7 @@ const SEED_DATA: DbState = {
       id: 'usr-1',
       name: 'Kevin Ndongo',
       email: 'admin@enspd-udo.cm',
-      passwordHash: hashPassword('password123'),
+      passwordHash: '',
       telephone: '+237 690 11 22 33',
       role: 'admin',
       status: 'actif',
@@ -81,7 +98,7 @@ const SEED_DATA: DbState = {
       id: 'usr-2',
       name: 'Marcelle Fotso',
       email: 'chef@enspd-udo.cm',
-      passwordHash: hashPassword('password123'),
+      passwordHash: '',
       telephone: '+237 677 44 55 66',
       role: 'chef_projet',
       status: 'actif',
@@ -98,7 +115,7 @@ const SEED_DATA: DbState = {
       id: 'usr-3',
       name: 'Samuel Eboa',
       email: 'censeur@enspd-udo.cm',
-      passwordHash: hashPassword('password123'),
+      passwordHash: '',
       telephone: '+237 699 88 77 66',
       role: 'censeur',
       status: 'actif',
@@ -115,7 +132,7 @@ const SEED_DATA: DbState = {
       id: 'usr-4',
       name: 'Christian Kamdem',
       email: 'membre@enspd-udo.cm',
-      passwordHash: hashPassword('password123'),
+      passwordHash: '',
       telephone: '+237 655 12 34 56',
       role: 'membre',
       status: 'actif',
@@ -132,7 +149,7 @@ const SEED_DATA: DbState = {
       id: 'usr-5',
       name: 'Amina Bello',
       email: 'a.bello@enspd-udo.cm',
-      passwordHash: hashPassword('password123'),
+      passwordHash: '',
       telephone: '+237 680 99 11 22',
       role: 'membre',
       status: 'actif',
@@ -149,7 +166,7 @@ const SEED_DATA: DbState = {
       id: 'usr-6',
       name: 'Yannick Mbouma',
       email: 'y.mbouma@enspd-udo.cm',
-      passwordHash: hashPassword('password123'),
+      passwordHash: '',
       telephone: '+237 691 33 44 55',
       role: 'chef_projet',
       status: 'actif',
@@ -166,7 +183,7 @@ const SEED_DATA: DbState = {
       id: 'usr-7',
       name: 'Brice Tchoupo',
       email: 'b.tchoupo@enspd-udo.cm',
-      passwordHash: hashPassword('password123'),
+      passwordHash: '',
       telephone: '+237 670 22 19 88',
       role: 'membre',
       status: 'en_attente',
@@ -529,39 +546,398 @@ const SEED_DATA: DbState = {
   ],
   eventRegistrations: {},
   candidatures: [],
+  setupInvites: [],
 };
 
-function loadDb(): DbState {
+const EMPTY_DB: DbState = {
+  users: [],
+  tokens: {},
+  projects: [],
+  tasks: [],
+  sessions: [],
+  attendances: [],
+  infractions: [],
+  forumPosts: [],
+  events: [],
+  eventRegistrations: {},
+  candidatures: [],
+  setupInvites: [],
+};
+
+const DB_SCHEMA_SQL = `
+create table if not exists club_git_app_state (
+  id smallint primary key check (id = 1),
+  revision bigint not null default 0,
+  state jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists audition_submissions (
+  id uuid primary key,
+  submitted_at timestamptz not null,
+  full_name text not null default '',
+  email text not null default '',
+  whatsapp text not null default '',
+  github_url text not null default '',
+  level smallint check (level between 1 and 4),
+  track text check (track in ('informatique', 'telecoms')),
+  tally_submitted boolean not null default false,
+  answers jsonb not null default '[]'::jsonb
+);
+
+create index if not exists audition_submissions_submitted_at_idx
+  on audition_submissions (submitted_at desc);
+`;
+
+function getDatabaseUrl(): string {
+  return (
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    process.env.POSTGRES_PRISMA_URL ||
+    process.env.DATABASE_URL_UNPOOLED ||
+    process.env.POSTGRES_URL_NON_POOLING ||
+    ''
+  ).trim();
+}
+
+let pool: Pool | null = null;
+let db: DbState = structuredClone(EMPTY_DB);
+let dbRevision = 0;
+
+function normalizeDbState(state: Partial<DbState>): DbState {
+  return {
+    ...structuredClone(EMPTY_DB),
+    ...state,
+    setupInvites: Array.isArray(state.setupInvites) ? state.setupInvites : [],
+  };
+}
+
+function loadLocalDb(): DbState {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  let state: DbState;
+  if (!fs.existsSync(DB_FILE)) {
+    state = structuredClone(SEED_DATA);
+    state.users = [];
+    fs.writeFileSync(DB_FILE, JSON.stringify(state, null, 2));
+  } else {
+    const raw = fs.readFileSync(DB_FILE, 'utf-8');
+    state = normalizeDbState(JSON.parse(raw) as Partial<DbState>);
+  }
+
+  const builtInUserIds = new Set(SEED_DATA.users.map(user => user.id));
+  state.users = state.users.filter(user => !builtInUserIds.has(user.id));
+  return state;
+}
+
+async function provisionInitialAdmin(state: DbState): Promise<boolean> {
+  if (state.users.some(user => user.role === 'admin' && user.status === 'actif')) return false;
+
+  const email = normalizeEmail(process.env.ADMIN_EMAIL || '');
+  const password = process.env.ADMIN_PASSWORD || '';
+  if (!email.includes('@') || /\s/.test(email) || email.length > 180 || password.length < 16 || password.length > 256) {
+    throw new Error(
+      'Configure a valid ADMIN_EMAIL and an ADMIN_PASSWORD between 16 and 256 characters before starting with an empty PostgreSQL database.'
+    );
+  }
+  const existingAdmin = state.users.find(
+    user => user.role === 'admin' && normalizeEmail(user.email) === email
+  );
+  if (existingAdmin) {
+    existingAdmin.passwordHash = await hashPassword(password);
+    existingAdmin.status = 'actif';
+    return true;
+  }
+  if (state.users.some(user => normalizeEmail(user.email) === email)) {
+    throw new Error('ADMIN_EMAIL belongs to a non-admin account; choose a different bootstrap email.');
+  }
+
+  const name = (process.env.ADMIN_NAME || 'Club GIT Administrator').trim().slice(0, 120);
+  state.users.push({
+    id: crypto.randomUUID(),
+    name,
+    email,
+    passwordHash: await hashPassword(password),
+    role: 'admin',
+    status: 'actif',
+    pole: 'Dev & Cloud',
+    matricule: (process.env.ADMIN_MATRICULE || 'ADMIN').trim().toUpperCase(),
+    level: 'GIT 5',
+    points: 0,
+    rankTitle: getRankTitle(0),
+    attendanceRate: 100,
+    completedTasksCount: 0,
+    joinedDate: new Date().toISOString().slice(0, 10),
+  });
+  return true;
+}
+
+async function initializeDb(): Promise<void> {
+  const connectionString = getDatabaseUrl();
+  if (!connectionString) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('DATABASE_URL is required in production; refusing to start with temporary local storage.');
+    }
+    db = loadLocalDb();
+    if (process.env.ADMIN_EMAIL || process.env.ADMIN_PASSWORD) {
+      await provisionInitialAdmin(db);
+      await saveDb();
+    }
+    return;
+  }
+
+  const isLocal = /(^|@)(localhost|127\.0\.0\.1|::1)(:|\/|$)/.test(connectionString);
+  pool = new Pool({
+    connectionString,
+    max: 5,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    ssl: isLocal ? undefined : { rejectUnauthorized: false },
+  });
+  await pool.query(DB_SCHEMA_SQL);
+
+  const client = await pool.connect();
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+    await client.query('begin');
+    await client.query('select pg_advisory_xact_lock(711223, 54001)');
+    const existing = await client.query<{ revision: string; state: Partial<DbState> }>(
+      'select revision, state from club_git_app_state where id = 1'
+    );
+
+    if (existing.rows[0]) {
+      dbRevision = Number(existing.rows[0].revision);
+      db = normalizeDbState(existing.rows[0].state);
+      if (await provisionInitialAdmin(db)) {
+        const updated = await client.query<{ revision: string }>(
+          `update club_git_app_state
+              set state = $1::jsonb, revision = revision + 1, updated_at = now()
+            where id = 1 and revision = $2
+            returning revision`,
+          [JSON.stringify(db), dbRevision]
+        );
+        if (!updated.rows[0]) {
+          throw new Error('PostgreSQL app state changed during administrator recovery.');
+        }
+        dbRevision = Number(updated.rows[0].revision);
+      }
+    } else {
+      db = structuredClone(EMPTY_DB);
+      await provisionInitialAdmin(db);
+      const inserted = await client.query<{ revision: string }>(
+        `insert into club_git_app_state (id, revision, state)
+         values (1, 0, $1::jsonb)
+         returning revision`,
+        [JSON.stringify(db)]
+      );
+      dbRevision = Number(inserted.rows[0].revision);
     }
-    if (fs.existsSync(DB_FILE)) {
-      const raw = fs.readFileSync(DB_FILE, 'utf-8');
-      return JSON.parse(raw) as DbState;
-    }
-    fs.writeFileSync(DB_FILE, JSON.stringify(SEED_DATA, null, 2));
-    return structuredClone(SEED_DATA);
-  } catch {
-    return structuredClone(SEED_DATA);
+    await client.query('commit');
+  } catch (error) {
+    await client.query('rollback');
+    throw error;
+  } finally {
+    client.release();
   }
 }
 
-let db: DbState = loadDb();
+let saveQueue: Promise<void> = Promise.resolve();
 
-function saveDb() {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
+function saveDb(): Promise<void> {
+  const snapshot = JSON.stringify(db);
+  if (!pool) {
+    try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error);
     }
-    fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
-  } catch {
-    // ignore fs write failures in read-only environments
   }
+
+  const write = saveQueue.then(async () => {
+    const result = await pool!.query<{ revision: string }>(
+      `update club_git_app_state
+          set state = $1::jsonb, revision = revision + 1, updated_at = now()
+        where id = 1 and revision = $2
+        returning revision`,
+      [snapshot, dbRevision]
+    );
+    if (!result.rows[0]) {
+      throw new Error('PostgreSQL app state changed unexpectedly; restart the API before retrying.');
+    }
+    dbRevision = Number(result.rows[0].revision);
+  });
+  saveQueue = write.catch(() => undefined);
+  return write;
+}
+
+function getPool(): Pool {
+  if (!pool) {
+    throw Object.assign(
+      new Error('PostgreSQL is not configured. Set DATABASE_URL to enable this feature.'),
+      { status: 503 }
+    );
+  }
+  return pool;
+}
+
+function asyncRoute(
+  handler: (req: Request, res: Response, next: NextFunction) => Promise<void>
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    void handler(req, res, next).catch(next);
+  };
+}
+
+function createSetupInvite(user: DbUser, createdBy: string): string {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const now = Date.now();
+  db.setupInvites = db.setupInvites.filter(
+    invite => invite.userId !== user.id && Date.parse(invite.expiresAt) > now
+  );
+  db.setupInvites.push({
+    userId: user.id,
+    tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
+    expiresAt: new Date(now + 48 * 60 * 60 * 1000).toISOString(),
+    createdAt: new Date(now).toISOString(),
+    createdBy,
+  });
+  return `/setup-account?token=${encodeURIComponent(token)}`;
+}
+
+interface AuditionSubmissionRow {
+  id: string;
+  submitted_at: Date | string;
+  full_name: string;
+  email: string;
+  whatsapp: string;
+  github_url: string;
+  level: number | null;
+  track: 'informatique' | 'telecoms' | null;
+  answers: unknown;
+}
+
+interface AdminApplication {
+  id: string;
+  submittedAt: string;
+  fullName: string;
+  email: string;
+  whatsapp: string;
+  githubUrl: string;
+  level: number | null;
+  track: 'informatique' | 'telecoms' | null;
+  answers: unknown;
+  existingUser: { id: string; name: string } | null;
+}
+
+async function listUnlinkedApplications(): Promise<AdminApplication[]> {
+  const { rows } = await getPool().query<AuditionSubmissionRow>(
+    `select id, submitted_at, full_name, email, whatsapp, github_url, level, track, answers
+       from audition_submissions
+      order by submitted_at desc`
+  );
+  const linkedIds = new Set(
+    db.users.flatMap(user => user.sourceSubmissionId ? [user.sourceSubmissionId] : [])
+  );
+
+  return rows
+    .filter(row => !linkedIds.has(row.id))
+    .map(row => {
+      const existingUser = db.users.find(
+        user => normalizeEmail(user.email) === normalizeEmail(row.email)
+      );
+      return {
+        id: row.id,
+        submittedAt: new Date(row.submitted_at).toISOString(),
+        fullName: row.full_name,
+        email: row.email,
+        whatsapp: row.whatsapp,
+        githubUrl: row.github_url,
+        level: row.level,
+        track: row.track,
+        answers: row.answers,
+        existingUser: existingUser ? { id: existingUser.id, name: existingUser.name } : null,
+      };
+    });
+}
+
+function createMemberAccount(input: {
+  name: string;
+  email: string;
+  telephone?: string;
+  matricule: string;
+  level: string;
+  pole: string;
+  sourceSubmissionId?: string;
+}, createdBy: string): { user: DbUser; setupUrl: string } {
+  const name = input.name.trim();
+  const email = normalizeEmail(input.email);
+  const matricule = input.matricule.trim().toUpperCase();
+  if (
+    !name ||
+    name.length > 120 ||
+    !email.includes('@') ||
+    /\s/.test(email) ||
+    email.length > 180 ||
+    !matricule ||
+    matricule.length > 40 ||
+    !input.level.trim() ||
+    input.level.trim().length > 40 ||
+    !isValidPole(input.pole)
+  ) {
+    throw Object.assign(new Error('Informations de membre invalides.'), { status: 400 });
+  }
+  if (db.users.some(user => normalizeEmail(user.email) === email)) {
+    throw Object.assign(new Error('Un compte existe déjà avec cette adresse email.'), { status: 409 });
+  }
+  if (db.users.some(user => user.matricule.trim().toUpperCase() === matricule)) {
+    throw Object.assign(new Error('Ce matricule est déjà attribué à un compte.'), { status: 409 });
+  }
+  if (
+    input.sourceSubmissionId &&
+    db.users.some(user => user.sourceSubmissionId === input.sourceSubmissionId)
+  ) {
+    throw Object.assign(new Error('Cette candidature est déjà liée à un compte.'), { status: 409 });
+  }
+
+  const user: DbUser = {
+    id: crypto.randomUUID(),
+    name,
+    email,
+    passwordHash: '',
+    telephone: input.telephone?.trim().slice(0, 40) || '',
+    role: 'membre',
+    status: 'en_attente',
+    pole: input.pole,
+    matricule,
+    level: input.level.trim(),
+    points: 0,
+    rankTitle: getRankTitle(0),
+    attendanceRate: 100,
+    completedTasksCount: 0,
+    joinedDate: new Date().toISOString().slice(0, 10),
+    ...(input.sourceSubmissionId ? { sourceSubmissionId: input.sourceSubmissionId } : {}),
+  };
+
+  db.users.push(user);
+  return { user, setupUrl: createSetupInvite(user, createdBy) };
+}
+
+function isValidPole(value: unknown): value is string {
+  return [
+    'Dev & Cloud',
+    'IA & Data Science',
+    'Réseaux & Télécoms',
+    'Cybersécurité',
+    'Systèmes Embarqués',
+  ].includes(String(value));
+}
+
+function activeAdminCount(): number {
+  return db.users.filter(user => user.role === 'admin' && user.status === 'actif').length;
 }
 
 function sanitizeUser(u: DbUser) {
-  const { passwordHash, ...rest } = u;
+  const { passwordHash, sourceSubmissionId, ...rest } = u;
   return { ...rest, avatar: '' };
 }
 
@@ -603,6 +979,7 @@ function requireRoles(...roles: Role[]) {
 }
 
 async function startServer() {
+  await initializeDb();
   const app = express();
   app.use(express.json());
 
@@ -638,16 +1015,20 @@ async function startServer() {
   // =========================================================================
   // 2. ROUTES D'AUTHENTIFICATION (Login, Register, Logout, Me)
   // =========================================================================
-  app.post('/api/login', (req, res) => {
+  app.post('/api/login', asyncRoute(async (req, res) => {
     const { email, password } = req.body || {};
     if (!email || !password) {
       res.status(400).json({ message: 'Email et mot de passe requis.' });
       return;
     }
-    const user = db.users.find(u => u.email.toLowerCase() === String(email).toLowerCase());
-    if (!user || user.passwordHash !== hashPassword(password)) {
+    const user = db.users.find(u => normalizeEmail(u.email) === normalizeEmail(String(email)));
+    if (!user || typeof password !== 'string' || !await verifyPassword(user.passwordHash, password)) {
       res.status(401).json({ message: 'Identifiants incorrects.' });
       return;
+    }
+    if (!user.passwordHash.startsWith('$scrypt$')) {
+      user.passwordHash = await hashPassword(password);
+      await saveDb();
     }
     if (user.status === 'en_attente') {
       res.status(403).json({ message: 'Votre compte est en attente de validation par un administrateur.' });
@@ -659,62 +1040,58 @@ async function startServer() {
     }
     const token = crypto.randomBytes(24).toString('hex');
     db.tokens[token] = user.id;
-    saveDb();
+    await saveDb();
     res.json({ user: sanitizeUser(user), token });
-  });
+  }));
 
   app.post('/api/register', (req, res) => {
-    const { name, nom, prenom, email, password, password_confirmation, telephone, matricule, level, pole } = req.body || {};
-    const fullName = name || [prenom, nom].filter(Boolean).join(' ').trim();
-
-    if (!fullName || !email || !password) {
-      res.status(400).json({ message: 'Nom, email et mot de passe sont obligatoires.' });
-      return;
-    }
-    if (password_confirmation !== undefined && password !== password_confirmation) {
-      res.status(400).json({ message: 'Les mots de passe ne correspondent pas.' });
-      return;
-    }
-    if (db.users.some(u => u.email.toLowerCase() === String(email).toLowerCase())) {
-      res.status(409).json({ message: 'Un compte existe déjà avec cet email.' });
-      return;
-    }
-
-    const newUser: DbUser = {
-      id: `usr-${Date.now()}`,
-      name: fullName,
-      email: String(email).trim(),
-      passwordHash: hashPassword(password),
-      telephone: telephone || '',
-      role: 'membre',
-      status: 'en_attente', // En attente de validation par l'Admin !
-      pole: pole || 'Dev & Cloud',
-      matricule: (matricule || `26P${Math.floor(100 + Math.random() * 899)}`).toUpperCase(),
-      level: level || 'GIT 1',
-      points: 0,
-      rankTitle: 'Initié GIT',
-      attendanceRate: 100,
-      completedTasksCount: 0,
-      joinedDate: new Date().toISOString().split('T')[0],
-    };
-
-    db.users.push(newUser);
-    saveDb();
-    res.status(201).json({
-      message: 'Inscription envoyée. Un administrateur validera votre compte prochainement.',
-      user: sanitizeUser(newUser),
+    res.status(403).json({
+      message: 'Les comptes membres sont créés par un administrateur après validation de la candidature.',
     });
   });
 
-  app.post('/api/logout', (req: AuthRequest, res) => {
+  app.post('/api/setup-account', asyncRoute(async (req, res) => {
+    const { token, password } = req.body || {};
+    if (
+      typeof token !== 'string' ||
+      typeof password !== 'string' ||
+      password.length < 12 ||
+      password.length > 256
+    ) {
+      res.status(400).json({ message: 'Lien invalide ou mot de passe trop court (12 caractères minimum).' });
+      return;
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const inviteIndex = db.setupInvites.findIndex(invite =>
+      /^[0-9a-f]{64}$/i.test(invite.tokenHash) &&
+      crypto.timingSafeEqual(Buffer.from(invite.tokenHash, 'hex'), Buffer.from(tokenHash, 'hex'))
+    );
+    const invite = inviteIndex >= 0 ? db.setupInvites[inviteIndex] : null;
+    const user = invite ? db.users.find(candidate => candidate.id === invite.userId) : null;
+    if (!invite || Date.parse(invite.expiresAt) <= Date.now() || !user || user.passwordHash) {
+      res.status(400).json({ message: 'Ce lien est invalide, expiré ou déjà utilisé. Contactez l’administration.' });
+      return;
+    }
+
+    user.passwordHash = await hashPassword(password);
+    user.status = 'actif';
+    user.points = Math.max(user.points, 50);
+    user.rankTitle = getRankTitle(user.points);
+    db.setupInvites.splice(inviteIndex, 1);
+    await saveDb();
+    res.json({ message: 'Votre mot de passe est configuré. Vous pouvez vous connecter.' });
+  }));
+
+  app.post('/api/logout', asyncRoute(async (req: AuthRequest, res) => {
     const header = req.headers.authorization;
     const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
     if (token && db.tokens[token]) {
       delete db.tokens[token];
-      saveDb();
+      await saveDb();
     }
     res.json({ message: 'Déconnecté.' });
-  });
+  }));
 
   app.get('/api/me', requireAuth, (req: AuthRequest, res) => {
     res.json({ user: sanitizeUser(req.user!) });
@@ -727,7 +1104,7 @@ async function startServer() {
     res.json({ data: db.projects });
   });
 
-  app.post('/api/projects', requireAuth, requireRoles('chef_projet', 'admin'), (req: AuthRequest, res) => {
+  app.post('/api/projects', requireAuth, requireRoles('chef_projet', 'admin'), asyncRoute(async (req: AuthRequest, res) => {
     const { title, shortDesc, fullDesc, pole, status, tags } = req.body || {};
     if (!title || !shortDesc) {
       res.status(400).json({ message: 'Titre et résumé requis.' });
@@ -751,11 +1128,11 @@ async function startServer() {
       completedTasks: 0,
     };
     db.projects.unshift(proj);
-    saveDb();
+    await saveDb();
     res.status(201).json({ data: proj });
-  });
+  }));
 
-  app.post('/api/projects/:id/candidater', requireAuth, (req: AuthRequest, res) => {
+  app.post('/api/projects/:id/candidater', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
     const projectId = req.params.id;
     const { motivation } = req.body || {};
     const existing = db.candidatures.find(c => c.projectId === projectId && c.userId === req.user!.id);
@@ -773,9 +1150,9 @@ async function startServer() {
       createdAt: new Date().toISOString().split('T')[0],
     };
     db.candidatures.unshift(cand);
-    saveDb();
+    await saveDb();
     res.status(201).json({ data: cand });
-  });
+  }));
 
   app.get('/api/mes-candidatures', requireAuth, (req: AuthRequest, res) => {
     res.json({ data: db.candidatures.filter(c => c.userId === req.user!.id) });
@@ -785,7 +1162,7 @@ async function startServer() {
     res.json({ data: db.tasks });
   });
 
-  app.post('/api/tasks', requireAuth, (req: AuthRequest, res) => {
+  app.post('/api/tasks', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
     const { projectId, title, description, assignedToId, priority, points, dueDate } = req.body || {};
     if (!title) {
       res.status(400).json({ message: 'Titre de tâche requis.' });
@@ -809,11 +1186,11 @@ async function startServer() {
     };
     db.tasks.unshift(newTask);
     if (proj) proj.tasksCount += 1;
-    saveDb();
+    await saveDb();
     res.status(201).json({ data: newTask });
-  });
+  }));
 
-  app.put('/api/tasks/:id', requireAuth, (req, res) => {
+  app.put('/api/tasks/:id', requireAuth, asyncRoute(async (req, res) => {
     const { status } = req.body || {};
     const task = db.tasks.find(t => t.id === req.params.id);
     if (!task) {
@@ -830,16 +1207,16 @@ async function startServer() {
         assignee.rankTitle = getRankTitle(assignee.points);
       }
     }
-    saveDb();
+    await saveDb();
     res.json({ data: task });
-  });
+  }));
 
   // Sessions & Présences
   app.get('/api/sessions', requireAuth, (_req, res) => {
     res.json({ data: db.sessions });
   });
 
-  app.post('/api/sessions', requireAuth, requireRoles('censeur', 'admin'), (req, res) => {
+  app.post('/api/sessions', requireAuth, requireRoles('censeur', 'admin'), asyncRoute(async (req, res) => {
     const { title, location, pointsAwarded } = req.body || {};
     const newSession = {
       id: `ses-${Date.now()}`,
@@ -854,20 +1231,20 @@ async function startServer() {
     };
     db.sessions.forEach(s => { s.active = false; });
     db.sessions.unshift(newSession);
-    saveDb();
+    await saveDb();
     res.status(201).json({ data: newSession });
-  });
+  }));
 
-  app.put('/api/sessions/:id/toggle', requireAuth, requireRoles('censeur', 'admin'), (req, res) => {
+  app.put('/api/sessions/:id/toggle', requireAuth, requireRoles('censeur', 'admin'), asyncRoute(async (req, res) => {
     const s = db.sessions.find(ses => ses.id === req.params.id);
     if (!s) {
       res.status(404).json({ message: 'Séance introuvable.' });
       return;
     }
     s.active = !s.active;
-    saveDb();
+    await saveDb();
     res.json({ data: s });
-  });
+  }));
 
   app.get('/api/presences', requireAuth, (req: AuthRequest, res) => {
     if (req.user!.role === 'censeur' || req.user!.role === 'admin') {
@@ -877,7 +1254,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/presences/scan', requireAuth, (req: AuthRequest, res) => {
+  app.post('/api/presences/scan', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
     const { code } = req.body || {};
     const activeSession = db.sessions.find(s => s.active);
     if (!activeSession) {
@@ -911,9 +1288,9 @@ async function startServer() {
     db.attendances.unshift(record);
     req.user!.points += earned;
     req.user!.rankTitle = getRankTitle(req.user!.points);
-    saveDb();
+    await saveDb();
     res.status(201).json({ data: record, pointsEarned: earned, user: sanitizeUser(req.user!) });
-  });
+  }));
 
   // Infractions (Censeur & Admin voient tout, Membre voit son dossier)
   app.get('/api/infractions', requireAuth, (req: AuthRequest, res) => {
@@ -924,7 +1301,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/infractions', requireAuth, requireRoles('censeur', 'admin'), (req: AuthRequest, res) => {
+  app.post('/api/infractions', requireAuth, requireRoles('censeur', 'admin'), asyncRoute(async (req: AuthRequest, res) => {
     const { userId, reason, penaltyPoints } = req.body || {};
     const target = db.users.find(u => u.id === userId);
     if (!target || !reason) {
@@ -946,27 +1323,27 @@ async function startServer() {
     db.infractions.unshift(inf);
     target.points = Math.max(0, target.points + penalty);
     target.rankTitle = getRankTitle(target.points);
-    saveDb();
+    await saveDb();
     res.status(201).json({ data: inf });
-  });
+  }));
 
-  app.put('/api/infractions/:id/resolve', requireAuth, requireRoles('censeur', 'admin'), (req, res) => {
+  app.put('/api/infractions/:id/resolve', requireAuth, requireRoles('censeur', 'admin'), asyncRoute(async (req, res) => {
     const inf = db.infractions.find(i => i.id === req.params.id);
     if (!inf) {
       res.status(404).json({ message: 'Infraction introuvable.' });
       return;
     }
     inf.resolved = true;
-    saveDb();
+    await saveDb();
     res.json({ data: inf });
-  });
+  }));
 
   // Forum
   app.get('/api/forum', requireAuth, (_req, res) => {
     res.json({ data: db.forumPosts });
   });
 
-  app.post('/api/forum', requireAuth, (req: AuthRequest, res) => {
+  app.post('/api/forum', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
     const { title, content, tags, codeSnippet } = req.body || {};
     if (!title || !content) {
       res.status(400).json({ message: 'Titre et contenu requis.' });
@@ -990,11 +1367,11 @@ async function startServer() {
     db.forumPosts.unshift(post);
     req.user!.points += 15;
     req.user!.rankTitle = getRankTitle(req.user!.points);
-    saveDb();
+    await saveDb();
     res.status(201).json({ data: post });
-  });
+  }));
 
-  app.post('/api/forum/:id/reply', requireAuth, (req: AuthRequest, res) => {
+  app.post('/api/forum/:id/reply', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
     const { content } = req.body || {};
     const post = db.forumPosts.find(p => p.id === req.params.id);
     if (!post || !content) {
@@ -1015,11 +1392,11 @@ async function startServer() {
     post.repliesCount += 1;
     req.user!.points += 10;
     req.user!.rankTitle = getRankTitle(req.user!.points);
-    saveDb();
+    await saveDb();
     res.status(201).json({ data: reply });
-  });
+  }));
 
-  app.post('/api/forum/:id/upvote', requireAuth, (req, res) => {
+  app.post('/api/forum/:id/upvote', requireAuth, asyncRoute(async (req, res) => {
     const post = db.forumPosts.find(p => p.id === req.params.id);
     if (!post) {
       res.status(404).json({ message: 'Sujet introuvable.' });
@@ -1027,12 +1404,12 @@ async function startServer() {
     }
     post.userUpvoted = !post.userUpvoted;
     post.upvotes += post.userUpvoted ? 1 : -1;
-    saveDb();
+    await saveDb();
     res.json({ data: post });
-  });
+  }));
 
   // Événements (inscription membre connecté)
-  app.post('/api/events/:id/register', requireAuth, (req: AuthRequest, res) => {
+  app.post('/api/events/:id/register', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
     const event = db.events.find(e => e.id === req.params.id);
     if (!event) {
       res.status(404).json({ message: 'Événement introuvable.' });
@@ -1050,9 +1427,9 @@ async function startServer() {
     list.push(req.user!.id);
     db.eventRegistrations[event.id] = list;
     event.registeredCount += 1;
-    saveDb();
+    await saveDb();
     res.json({ data: event });
-  });
+  }));
 
   // Annuaire lecture seule pour Censeur & Membres actifs
   app.get('/api/users/directory', requireAuth, (_req, res) => {
@@ -1065,34 +1442,107 @@ async function startServer() {
   // =========================================================================
   // 4. ROUTES ADMIN STRICTES (/api/admin/*)
   // =========================================================================
-  app.get('/api/admin/inscriptions', requireAuth, requireRoles('admin'), (_req, res) => {
-    const pending = db.users.filter(u => u.status === 'en_attente').map(sanitizeUser);
-    res.json(pending);
-  });
+  app.get('/api/admin/inscriptions', requireAuth, requireRoles('admin'), asyncRoute(async (_req, res) => {
+    res.json({ data: await listUnlinkedApplications() });
+  }));
 
-  app.put('/api/admin/inscriptions/:id/valider', requireAuth, requireRoles('admin'), (req, res) => {
-    const user = db.users.find(u => u.id === req.params.id);
-    if (!user) {
-      res.status(404).json({ message: 'Inscription introuvable.' });
-      return;
-    }
-    user.status = 'actif';
-    user.points = Math.max(user.points, 50); // Bonus de bienvenue à la validation
-    user.rankTitle = getRankTitle(user.points);
-    saveDb();
-    res.json({ message: 'Inscription validée.', user: sanitizeUser(user) });
-  });
+  app.post(
+    '/api/admin/inscriptions/:id/creer-compte',
+    requireAuth,
+    requireRoles('admin'),
+    asyncRoute(async (req: AuthRequest, res) => {
+      const submissionId = req.params.id;
+      if (!UUID_PATTERN.test(submissionId)) {
+        res.status(400).json({ message: 'Identifiant de candidature invalide.' });
+        return;
+      }
 
-  app.put('/api/admin/inscriptions/:id/rejeter', requireAuth, requireRoles('admin'), (req, res) => {
-    const idx = db.users.findIndex(u => u.id === req.params.id);
-    if (idx === -1) {
-      res.status(404).json({ message: 'Inscription introuvable.' });
-      return;
-    }
-    db.users.splice(idx, 1);
-    saveDb();
-    res.json({ message: 'Inscription rejetée.' });
-  });
+      const { rows } = await getPool().query<AuditionSubmissionRow>(
+        `select id, submitted_at, full_name, email, whatsapp, github_url, level, track, answers
+           from audition_submissions
+          where id = $1`,
+        [submissionId]
+      );
+      const submission = rows[0];
+      if (!submission) {
+        res.status(404).json({ message: 'Candidature introuvable.' });
+        return;
+      }
+
+      const { matricule, pole } = req.body || {};
+      const levelInput = typeof req.body?.level === 'string' ? req.body.level.trim() : '';
+      const discipline = submission.track === 'telecoms' ? 'Télécoms' : 'GIT';
+      const level = levelInput || (submission.level ? `${discipline} ${submission.level}` : '');
+      if (
+        !submission.full_name.trim() ||
+        !normalizeEmail(submission.email) ||
+        !String(submission.email).includes('@') ||
+        typeof matricule !== 'string' ||
+        !matricule.trim() ||
+        typeof pole !== 'string' ||
+        !isValidPole(pole) ||
+        !level
+      ) {
+        res.status(400).json({
+          message: 'La candidature doit avoir un nom et un email valides. Matricule, niveau et pôle sont requis.',
+        });
+        return;
+      }
+
+      const { user, setupUrl } = createMemberAccount({
+        name: submission.full_name,
+        email: submission.email,
+        telephone: submission.whatsapp,
+        matricule,
+        pole,
+        level,
+        sourceSubmissionId: submission.id,
+      }, req.user!.id);
+      await saveDb();
+      res.status(201).json({ data: { user: sanitizeUser(user), setupUrl } });
+    })
+  );
+
+  app.put(
+    '/api/admin/inscriptions/:id/lier-compte',
+    requireAuth,
+    requireRoles('admin'),
+    asyncRoute(async (req, res) => {
+      const submissionId = req.params.id;
+      const { userId } = req.body || {};
+      if (!UUID_PATTERN.test(submissionId) || typeof userId !== 'string') {
+        res.status(400).json({ message: 'Candidature ou compte invalide.' });
+        return;
+      }
+
+      const { rows } = await getPool().query<{ id: string; email: string }>(
+        'select id, email from audition_submissions where id = $1',
+        [submissionId]
+      );
+      const submission = rows[0];
+      const user = db.users.find(candidate => candidate.id === userId);
+      if (!submission || !user) {
+        res.status(404).json({ message: 'Candidature ou compte introuvable.' });
+        return;
+      }
+      if (normalizeEmail(user.email) !== normalizeEmail(submission.email)) {
+        res.status(409).json({ message: 'Les adresses email ne correspondent pas.' });
+        return;
+      }
+      if (user.sourceSubmissionId && user.sourceSubmissionId !== submissionId) {
+        res.status(409).json({ message: 'Ce compte est déjà lié à une autre candidature.' });
+        return;
+      }
+      if (db.users.some(candidate => candidate.sourceSubmissionId === submissionId)) {
+        res.status(409).json({ message: 'Cette candidature est déjà liée à un compte.' });
+        return;
+      }
+
+      user.sourceSubmissionId = submissionId;
+      await saveDb();
+      res.json({ message: 'Candidature liée au compte existant.' });
+    })
+  );
 
   app.get('/api/admin/users', requireAuth, requireRoles('admin'), (req, res) => {
     const roleFilter = req.query.role ? String(req.query.role) : '';
@@ -1100,34 +1550,105 @@ async function startServer() {
     let result = db.users;
     if (roleFilter) result = result.filter(u => u.role === roleFilter);
     if (statusFilter) result = result.filter(u => u.status === statusFilter);
-    res.json(result.map(sanitizeUser));
+    res.json(result.map(user => ({ ...sanitizeUser(user), hasPassword: Boolean(user.passwordHash) })));
   });
 
-  app.put('/api/admin/users/:id/role', requireAuth, requireRoles('admin'), (req, res) => {
+  app.post('/api/admin/users', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
+    const { name, email, telephone, matricule, level, pole } = req.body || {};
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.trim().length > 120 ||
+      typeof email !== 'string' ||
+      !email.includes('@') ||
+      email.length > 180 ||
+      typeof matricule !== 'string' ||
+      !matricule.trim() ||
+      matricule.length > 40 ||
+      typeof level !== 'string' ||
+      !level.trim() ||
+      level.length > 40 ||
+      !isValidPole(pole)
+    ) {
+      res.status(400).json({ message: 'Nom, email, matricule, niveau et pôle valides sont requis.' });
+      return;
+    }
+
+    const { user, setupUrl } = createMemberAccount({
+      name,
+      email,
+      telephone: typeof telephone === 'string' ? telephone : '',
+      matricule,
+      level,
+      pole,
+    }, req.user!.id);
+    await saveDb();
+    res.status(201).json({ data: { user: sanitizeUser(user), setupUrl } });
+  }));
+
+  app.post(
+    '/api/admin/users/:id/setup-link',
+    requireAuth,
+    requireRoles('admin'),
+    asyncRoute(async (req: AuthRequest, res) => {
+      const user = db.users.find(candidate => candidate.id === req.params.id);
+      if (!user) {
+        res.status(404).json({ message: 'Utilisateur introuvable.' });
+        return;
+      }
+      if (user.passwordHash) {
+        res.status(409).json({ message: 'Ce membre a déjà configuré son mot de passe.' });
+        return;
+      }
+      const setupUrl = createSetupInvite(user, req.user!.id);
+      await saveDb();
+      res.json({ data: { setupUrl } });
+    })
+  );
+
+  app.put('/api/admin/users/:id/role', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
     const { role } = req.body || {};
     const user = db.users.find(u => u.id === req.params.id);
     if (!user || !['membre', 'chef_projet', 'censeur', 'admin'].includes(role)) {
       res.status(400).json({ message: 'Utilisateur ou rôle invalide.' });
       return;
     }
+    if (
+      user.role === 'admin' &&
+      role !== 'admin' &&
+      user.status === 'actif' &&
+      activeAdminCount() <= 1
+    ) {
+      res.status(409).json({ message: 'Impossible de retirer le dernier administrateur actif.' });
+      return;
+    }
     user.role = role;
-    saveDb();
+    await saveDb();
     res.json({ user: sanitizeUser(user) });
-  });
+  }));
 
-  app.put('/api/admin/users/:id/status', requireAuth, requireRoles('admin'), (req, res) => {
+  app.put('/api/admin/users/:id/status', requireAuth, requireRoles('admin'), asyncRoute(async (req, res) => {
     const { status } = req.body || {};
     const user = db.users.find(u => u.id === req.params.id);
     if (!user || !['actif', 'en_attente', 'suspendu', 'renvoye'].includes(status)) {
       res.status(400).json({ message: 'Utilisateur ou statut invalide.' });
       return;
     }
+    if (
+      user.role === 'admin' &&
+      status !== 'actif' &&
+      user.status === 'actif' &&
+      activeAdminCount() <= 1
+    ) {
+      res.status(409).json({ message: 'Impossible de désactiver le dernier administrateur actif.' });
+      return;
+    }
     user.status = status;
-    saveDb();
+    await saveDb();
     res.json({ user: sanitizeUser(user) });
-  });
+  }));
 
-  app.put('/api/admin/users/:id/points', requireAuth, requireRoles('admin'), (req, res) => {
+  app.put('/api/admin/users/:id/points', requireAuth, requireRoles('admin'), asyncRoute(async (req, res) => {
     const { delta } = req.body || {};
     const user = db.users.find(u => u.id === req.params.id);
     if (!user) {
@@ -1136,11 +1657,11 @@ async function startServer() {
     }
     user.points = Math.max(0, user.points + Number(delta || 0));
     user.rankTitle = getRankTitle(user.points);
-    saveDb();
+    await saveDb();
     res.json({ user: sanitizeUser(user) });
-  });
+  }));
 
-  app.delete('/api/admin/users/:id', requireAuth, requireRoles('admin'), (req: AuthRequest, res) => {
+  app.delete('/api/admin/users/:id', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
     if (req.params.id === req.user!.id) {
       res.status(400).json({ message: 'Impossible de supprimer votre propre compte admin.' });
       return;
@@ -1150,14 +1671,21 @@ async function startServer() {
       res.status(404).json({ message: 'Utilisateur introuvable.' });
       return;
     }
+    if (db.users[idx].role === 'admin' && db.users[idx].status === 'actif' && activeAdminCount() <= 1) {
+      res.status(409).json({ message: 'Impossible de supprimer le dernier administrateur actif.' });
+      return;
+    }
     db.users.splice(idx, 1);
-    saveDb();
+    db.setupInvites = db.setupInvites.filter(invite => invite.userId !== req.params.id);
+    await saveDb();
     res.json({ message: 'Utilisateur supprimé.' });
-  });
+  }));
 
-  app.get('/api/admin/stats', requireAuth, requireRoles('admin'), (_req, res) => {
+  app.get('/api/admin/stats', requireAuth, requireRoles('admin'), asyncRoute(async (_req, res) => {
     const activeUsers = db.users.filter(u => u.status === 'actif');
-    const pendingCount = db.users.filter(u => u.status === 'en_attente').length;
+    const pendingCount =
+      db.users.filter(u => u.status === 'en_attente').length +
+      (await listUnlinkedApplications()).length;
     const avgAttendance = activeUsers.length
       ? Math.round(activeUsers.reduce((acc, u) => acc + u.attendanceRate, 0) / activeUsers.length)
       : 0;
@@ -1179,6 +1707,14 @@ async function startServer() {
       totalPoints,
       poleDistribution,
     });
+  }));
+
+  app.use((error: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('API request failed:', error);
+    const status = error.status && error.status >= 400 && error.status < 500 ? error.status : 500;
+    res.status(status).json({
+      message: status < 500 ? error.message : 'Une erreur serveur est survenue.',
+    });
   });
 
   // =========================================================================
@@ -1198,10 +1734,14 @@ async function startServer() {
     });
   }
 
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer();
+startServer().catch(async error => {
+  console.error('Server failed to start:', error);
+  if (pool) await pool.end();
+  process.exitCode = 1;
+});

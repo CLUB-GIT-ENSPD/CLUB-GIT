@@ -30,16 +30,17 @@ export interface Candidature {
   createdAt: string;
 }
 
-export interface RegisterPayload {
-  prenom: string;
-  nom: string;
+export interface AdminApplication {
+  id: string;
+  submittedAt: string;
+  fullName: string;
   email: string;
-  telephone: string;
-  matricule: string;
-  level: string;
-  pole: string;
-  password: string;
-  password_confirmation: string;
+  whatsapp: string;
+  githubUrl: string;
+  level: number | null;
+  track: 'informatique' | 'telecoms' | null;
+  answers: unknown;
+  existingUser: { id: string; name: string } | null;
 }
 
 interface ToastState {
@@ -58,7 +59,6 @@ interface AppContextType {
   isAuthenticated: boolean;
   authLoading: boolean;
   login: (email: string, password: string) => Promise<User>;
-  register: (payload: RegisterPayload) => Promise<string>;
   logout: () => Promise<void>;
   // Public data (Consultant / Visiteur)
   publicProjects: Project[];
@@ -76,7 +76,7 @@ interface AppContextType {
   candidatures: Candidature[];
   registeredEventIds: string[];
   // Admin data
-  adminInscriptions: User[];
+  adminInscriptions: AdminApplication[];
   adminUsers: User[];
   adminStats: AdminStats | null;
   // UI state
@@ -102,8 +102,6 @@ interface AppContextType {
   registerEvent: (eventId: string) => Promise<boolean>;
   // Admin Actions
   fetchAdminUsers: (role?: string, statut?: string) => Promise<void>;
-  validateInscription: (userId: string) => Promise<void>;
-  rejectInscription: (userId: string) => Promise<void>;
   updateUserRole: (userId: string, newRole: Role) => Promise<void>;
   updateUserStatus: (userId: string, newStatus: UserStatus) => Promise<void>;
   adjustUserPoints: (userId: string, delta: number) => Promise<void>;
@@ -112,7 +110,7 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | null>(null);
 
-export const PUBLIC_ROUTES = ['/', '/vitrine', '/gamification', '/login', '/register'];
+export const PUBLIC_ROUTES = ['/', '/vitrine', '/gamification', '/login', '/register', '/setup-account'];
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -159,7 +157,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   // Strict Admin datasets
-  const [adminInscriptions, setAdminInscriptions] = useState<User[]>([]);
+  const [adminInscriptions, setAdminInscriptions] = useState<AdminApplication[]>([]);
   const [adminUsers, setAdminUsers] = useState<User[]>([]);
   const [adminStats, setAdminStats] = useState<AdminStats | null>(null);
 
@@ -238,17 +236,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshAdminData = useCallback(async () => {
     try {
       const [inscr, usersRes, statsRes] = await Promise.all([
-        apiRequest<User[]>('/admin/inscriptions'),
+        apiRequest<{ data: AdminApplication[] }>('/admin/inscriptions'),
         apiRequest<User[]>('/admin/users'),
         apiRequest<AdminStats>('/admin/stats'),
       ]);
-      setAdminInscriptions(Array.isArray(inscr) ? inscr : []);
+      setAdminInscriptions(Array.isArray(inscr.data) ? inscr.data : []);
       setAdminUsers(Array.isArray(usersRes) ? usersRes : []);
       setAdminStats(statsRes || null);
-    } catch {
-      // Non-admin or error
+    } catch (err: any) {
+      showToast(err.message || 'Erreur de chargement des données administratives', 'warning');
     }
-  }, []);
+  }, [showToast]);
 
   const refreshAuthenticatedData = useCallback(async () => {
     try {
@@ -317,15 +315,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(`Connecté en tant que ${res.user.name}`, 'success');
     navigate('/dashboard');
     return res.user;
-  };
-
-  const register = async (payload: RegisterPayload): Promise<string> => {
-    const res = await apiRequest<{ message: string }>('/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    showToast('Demande d’inscription envoyée', 'success');
-    return res.message;
   };
 
   const logout = async () => {
@@ -575,27 +564,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [showToast]);
 
-  const validateInscription = async (userId: string) => {
-    try {
-      await apiRequest(`/admin/inscriptions/${userId}/valider`, { method: 'PUT' });
-      showToast('Membre validé et activé (+50 pts de bienvenue)', 'success');
-      await refreshAdminData();
-      await refreshAuthenticatedData();
-    } catch (err: any) {
-      showToast(err.message || 'Erreur validation', 'warning');
-    }
-  };
-
-  const rejectInscription = async (userId: string) => {
-    try {
-      await apiRequest(`/admin/inscriptions/${userId}/rejeter`, { method: 'PUT' });
-      showToast('Inscription rejetée', 'info');
-      await refreshAdminData();
-    } catch (err: any) {
-      showToast(err.message || 'Erreur rejet', 'warning');
-    }
-  };
-
   const updateUserRole = async (userId: string, newRole: Role) => {
     try {
       const res = await apiRequest<{ user: User }>(`/admin/users/${userId}/role`, {
@@ -658,7 +626,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isAuthenticated: Boolean(currentUser),
         authLoading,
         login,
-        register,
         logout,
         publicProjects,
         publicTopMembers,
@@ -696,8 +663,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         upvoteForumPost,
         registerEvent,
         fetchAdminUsers,
-        validateInscription,
-        rejectInscription,
         updateUserRole,
         updateUserStatus,
         adjustUserPoints,

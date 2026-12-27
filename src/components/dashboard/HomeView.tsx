@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { PRIME_TIERS } from '../../data/mockData';
+import { REWARD_LEVELS } from '../../data/mockData';
 import { Avatar } from '../ui/Avatar';
 import {
   QrCode,
@@ -38,8 +38,20 @@ export const HomeView: React.FC = () => {
 
   const activeSession = sessions.find(s => s.active);
   const openTasks = tasks.filter(t => t.status !== 'done');
-  const nextTier = PRIME_TIERS.find(t => currentUser.points < t.requiredPoints) || PRIME_TIERS[PRIME_TIERS.length - 1];
-  const tierProgress = Math.min(100, Math.round((currentUser.points / nextTier.requiredPoints) * 100));
+  const nextTierIndex = REWARD_LEVELS.findIndex(tier => currentUser.points < tier.requiredPoints);
+  const nextTier = nextTierIndex === -1 ? null : REWARD_LEVELS[nextTierIndex];
+  const previousTierPoints = nextTierIndex > 0
+    ? REWARD_LEVELS[nextTierIndex - 1].requiredPoints
+    : 0;
+  const tierProgress = nextTier
+    ? Math.min(
+        100,
+        Math.round(
+          ((currentUser.points - previousTierPoints) /
+            (nextTier.requiredPoints - previousTierPoints)) * 100
+        )
+      )
+    : 100;
   const nextEvent = events[0];
 
   return (
@@ -68,7 +80,7 @@ export const HomeView: React.FC = () => {
                   className="flex-1 sm:flex-none min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 transition-opacity"
                 >
                   <UserCheck className="w-4 h-4" />
-                  <span>Inscriptions ({adminInscriptions.length})</span>
+                  <span>Candidatures ({adminInscriptions.length})</span>
                 </button>
                 <button
                   onClick={() => navigate('/admin/utilisateurs')}
@@ -137,7 +149,7 @@ export const HomeView: React.FC = () => {
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-slate-500 font-medium">Palier actuel</div>
+            <div className="text-[11px] text-slate-500 font-medium">Niveau actuel</div>
             <div className="text-sm sm:text-base font-semibold text-indigo-600 dark:text-indigo-400 mt-1 truncate">
               {currentUser.rankTitle}
             </div>
@@ -148,10 +160,16 @@ export const HomeView: React.FC = () => {
         <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800">
           <div className="flex items-center justify-between text-xs mb-1.5">
             <span className="text-slate-600 dark:text-slate-400">
-              Prochain palier : <strong className="text-slate-900 dark:text-white">{nextTier.name}</strong> ({nextTier.cashRewardFCFA})
+              {nextTier ? (
+                <>Prochain niveau : <strong className="text-slate-900 dark:text-white">{nextTier.name}</strong></>
+              ) : (
+                <strong className="text-slate-900 dark:text-white">Niveau maximum atteint</strong>
+              )}
             </span>
             <span className="font-mono text-slate-600 dark:text-slate-300 tabular-nums">
-              {currentUser.points} / {nextTier.requiredPoints} pts
+              {nextTier
+                ? `${currentUser.points} / ${nextTier.requiredPoints} pts`
+                : `${currentUser.points} pts`}
             </span>
           </div>
           <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">

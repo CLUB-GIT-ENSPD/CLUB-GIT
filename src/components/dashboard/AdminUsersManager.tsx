@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Role, UserStatus } from '../../types';
 import { Avatar } from '../ui/Avatar';
-import { Trash2 } from 'lucide-react';
+import { apiRequest } from '../../lib/api';
+import { Copy, Link2, Trash2 } from 'lucide-react';
 
 interface AdminUsersManagerProps {
   readOnly?: boolean;
@@ -18,12 +19,14 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
     updateUserStatus,
     adjustUserPoints,
     deleteUser,
+    showToast,
   } = useApp();
 
   const isAdmin = !readOnly && currentUser?.role === 'admin';
   const [filterPole, setFilterPole] = useState<string>('Tous');
   const [filterRole, setFilterRole] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<string>('');
+  const [setupLinks, setSetupLinks] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (isAdmin) {
@@ -37,6 +40,31 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
   const filtered = filterPole === 'Tous'
     ? sourceUsers
     : sourceUsers.filter(u => u.pole === filterPole);
+
+  const regenerateSetupLink = async (userId: string) => {
+    if (!window.confirm('Le lien précédent cessera de fonctionner. Générer un nouveau lien de configuration ?')) return;
+    try {
+      const result = await apiRequest<{ data: { setupUrl: string } }>(
+        `/admin/users/${userId}/setup-link`,
+        { method: 'POST' }
+      );
+      setSetupLinks(prev => ({ ...prev, [userId]: result.data.setupUrl }));
+      showToast('Nouveau lien de configuration généré', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Impossible de générer le lien', 'warning');
+    }
+  };
+
+  const copySetupLink = async (userId: string) => {
+    const setupUrl = setupLinks[userId];
+    if (!setupUrl) return;
+    try {
+      await navigator.clipboard.writeText(new URL(setupUrl, window.location.origin).toString());
+      showToast('Lien copié. Transmettez-le au membre de manière privée.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Impossible de copier le lien', 'warning');
+    }
+  };
 
   const roleLabels: Record<Role, string> = {
     membre: 'Membre',
@@ -214,6 +242,34 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
+                      )}
+                      {user.status === 'en_attente' && user.hasPassword === false && (
+                        <div className="mt-2 flex flex-col items-end gap-1">
+                          <button
+                            onClick={() => void regenerateSetupLink(user.id)}
+                            className="min-h-[32px] px-2 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 rounded hover:bg-indigo-100 inline-flex items-center gap-1"
+                          >
+                            <Link2 className="w-3 h-3" />
+                            Nouveau lien
+                          </button>
+                          {setupLinks[user.id] && (
+                            <>
+                              <input
+                                readOnly
+                                aria-label={`Lien de configuration pour ${user.name}`}
+                                value={new URL(setupLinks[user.id], window.location.origin).toString()}
+                                className="w-56 min-h-[30px] px-2 py-1 text-[10px] font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300"
+                              />
+                              <button
+                                onClick={() => void copySetupLink(user.id)}
+                                className="min-h-[30px] px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded inline-flex items-center gap-1"
+                              >
+                                <Copy className="w-3 h-3" />
+                                Copier le lien
+                              </button>
+                            </>
+                          )}
+                        </div>
                       )}
                     </td>
                   )}

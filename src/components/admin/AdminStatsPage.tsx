@@ -41,7 +41,7 @@ export const AdminStatsPage: React.FC = () => {
             className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-2 shrink-0"
           >
             <UserPlus className="w-4 h-4" />
-            <span>{adminStats.pendingInscriptions} inscription(s) à valider</span>
+            <span>{adminStats.pendingInscriptions} candidature(s) / accès en attente</span>
           </button>
         )}
       </div>

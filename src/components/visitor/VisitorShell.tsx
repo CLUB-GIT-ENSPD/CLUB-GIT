@@ -34,7 +34,7 @@ export const VisitorShell: React.FC<VisitorShellProps> = ({ children }) => {
   const navItems = [
     { path: '/', label: 'Accueil', icon: <Home className="w-4 h-4" /> },
     { path: '/vitrine', label: 'Vitrine projets', icon: <FolderKanban className="w-4 h-4" /> },
-    { path: '/gamification', label: 'Primes & Paliers', icon: <Trophy className="w-4 h-4" /> },
+    { path: '/gamification', label: 'Niveaux & Récompenses', icon: <Trophy className="w-4 h-4" /> },
   ];
 
   return (
@@ -138,7 +138,7 @@ export const VisitorShell: React.FC<VisitorShellProps> = ({ children }) => {
               Vitrine
             </button>
             <button onClick={() => navigate('/gamification')} className="hover:text-slate-900 dark:hover:text-white">
-              Primes
+              Niveaux
             </button>
             <button onClick={() => navigate('/register')} className="hover:text-slate-900 dark:hover:text-white">
               Inscription
@@ -180,7 +180,7 @@ export const VisitorShell: React.FC<VisitorShellProps> = ({ children }) => {
             }`}
           >
             <Trophy className="w-5 h-5" />
-            <span>Primes</span>
+            <span>Niveaux</span>
           </button>
 
           <button

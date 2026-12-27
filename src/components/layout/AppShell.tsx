@@ -82,7 +82,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       : []),
     ...(!isCenseur
       ? [
-          { path: '/scores', label: 'Classement & Primes', shortLabel: 'Scores', icon: <Trophy className="w-4 h-4" /> },
+          { path: '/scores', label: 'Classement & Niveaux', shortLabel: 'Scores', icon: <Trophy className="w-4 h-4" /> },
           { path: '/evenements', label: 'Événements', shortLabel: 'Événements', icon: <Calendar className="w-4 h-4" /> },
         ]
       : []),
@@ -108,8 +108,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     ? [
         {
           path: '/admin/inscriptions',
-          label: 'Inscriptions',
-          shortLabel: 'Inscriptions',
+          label: 'Candidatures',
+          shortLabel: 'Candidatures',
           icon: <UserCheck className="w-4 h-4" />,
           badge: adminInscriptions.length > 0 ? adminInscriptions.length : undefined,
         },
@@ -125,14 +125,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     '/projects': 'Projets du club',
     '/mes-taches': 'Tâches du sprint',
     '/presences': 'Présences QR',
-    '/scores': 'Classement & Primes',
+    '/scores': 'Classement & Niveaux',
     '/evenements': 'Événements',
     '/forum': 'Forum technique',
     '/mon-dossier': 'Mon dossier disciplinaire',
     '/censeur/qrcodes': 'Séances & QR Codes',
     '/censeur/infractions': 'Registre disciplinaire',
     '/censeur/membres': 'Annuaire des membres',
-    '/admin/inscriptions': 'Validation des inscriptions',
+    '/admin/inscriptions': 'Propositions de comptes',
     '/admin/utilisateurs': 'Gestion des utilisateurs',
     '/admin/statistiques': 'Statistiques du club',
   };

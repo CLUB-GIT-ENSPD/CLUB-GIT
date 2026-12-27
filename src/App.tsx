@@ -6,6 +6,7 @@ import { VisitorShowcasePage } from './components/visitor/VisitorShowcasePage';
 import { VisitorGamificationPage } from './components/visitor/VisitorGamificationPage';
 import { LoginPage } from './components/auth/LoginPage';
 import { RegisterPage } from './components/auth/RegisterPage';
+import { AccountSetupPage } from './components/auth/AccountSetupPage';
 import { AppShell } from './components/layout/AppShell';
 import { HomeView } from './components/dashboard/HomeView';
 import { ProjectsShowcase } from './components/public/ProjectsShowcase';
@@ -24,7 +25,10 @@ const AppRouter: React.FC = () => {
   const { currentPath, navigate, currentUser, isAuthenticated, authLoading } = useApp();
 
   const isPublicRoute = PUBLIC_ROUTES.includes(currentPath);
-  const isAuthPage = currentPath === '/login' || currentPath === '/register';
+  const isAuthPage =
+    currentPath === '/login' ||
+    currentPath === '/register' ||
+    currentPath === '/setup-account';
   const isAdminRoute = currentPath.startsWith('/admin/');
   const isCenseurRoute = currentPath.startsWith('/censeur/');
 
@@ -84,6 +88,7 @@ const AppRouter: React.FC = () => {
     else if (currentPath === '/gamification') publicView = <VisitorGamificationPage />;
     else if (currentPath === '/login') publicView = <LoginPage />;
     else if (currentPath === '/register') publicView = <RegisterPage />;
+    else if (currentPath === '/setup-account') publicView = <AccountSetupPage />;
 
     return <VisitorShell>{publicView}</VisitorShell>;
   }

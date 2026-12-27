@@ -1,4 +1,4 @@
-import { User, Project, Task, AttendanceSession, AttendanceRecord, Infraction, ForumPost, EventItem, PrimeTier } from '../types';
+import { User, Project, Task, AttendanceSession, AttendanceRecord, Infraction, ForumPost, EventItem, RewardLevel } from '../types';
 
 export const INITIAL_USERS: User[] = [
   {
@@ -365,13 +365,12 @@ export const INITIAL_INFRACTIONS: Infraction[] = [
   }
 ];
 
-export const PRIME_TIERS: PrimeTier[] = [
+export const REWARD_LEVELS: RewardLevel[] = [
   {
     id: 'tier-1',
     name: 'Initié GIT',
     requiredPoints: 50,
-    cashRewardFCFA: 'Attestation membre',
-    perks: ['Accès aux dépôts GitHub du club', 'Participation aux ateliers hebdomadaires'],
+    perks: ['Attestation membre', 'Accès aux dépôts GitHub du club', 'Participation aux ateliers hebdomadaires'],
     badgeColor: '',
     minAttendance: 75
   },
@@ -379,7 +378,6 @@ export const PRIME_TIERS: PrimeTier[] = [
     id: 'tier-2',
     name: 'Bronze Tech',
     requiredPoints: 150,
-    cashRewardFCFA: '15 000 FCFA',
     perks: ['Accès prioritaire aux ateliers pratiques', 'Crédits d’hébergement pour projets'],
     badgeColor: '',
     minAttendance: 80
@@ -388,7 +386,6 @@ export const PRIME_TIERS: PrimeTier[] = [
     id: 'tier-3',
     name: 'Argent Poly',
     requiredPoints: 300,
-    cashRewardFCFA: '35 000 FCFA',
     perks: ['Prise en charge matériel (capteurs, cartes)', 'Recommandation pour stage académique'],
     badgeColor: '',
     minAttendance: 85
@@ -397,7 +394,6 @@ export const PRIME_TIERS: PrimeTier[] = [
     id: 'tier-4',
     name: 'Or Innovateur',
     requiredPoints: 600,
-    cashRewardFCFA: '75 000 FCFA',
     perks: ['Aide au passage de certification technique', 'Participation aux concours nationaux'],
     badgeColor: '',
     minAttendance: 90
@@ -406,8 +402,7 @@ export const PRIME_TIERS: PrimeTier[] = [
     id: 'tier-5',
     name: 'Élite GIT',
     requiredPoints: 1000,
-    cashRewardFCFA: '150 000 FCFA',
-    perks: ['Bourse semestrielle du club', 'Soutien au prototypage de fin d’études'],
+    perks: ['Reconnaissance de membre Élite', 'Mentorat personnalisé', 'Soutien au prototypage de fin d’études'],
     badgeColor: '',
     minAttendance: 95
   }

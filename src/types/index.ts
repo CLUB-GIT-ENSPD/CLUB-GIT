@@ -21,6 +21,7 @@ export interface User {
   linkedin?: string;
   completedTasksCount: number;
   joinedDate: string;
+  hasPassword?: boolean;
 }
 
 export type ProjectStatus = 'En R&D' | 'En production' | 'Prototype' | 'Terminé' | 'Hackathon';
@@ -143,11 +144,10 @@ export interface EventItem {
   isUpcoming: boolean;
 }
 
-export interface PrimeTier {
+export interface RewardLevel {
   id: string;
   name: string;
   requiredPoints: number;
-  cashRewardFCFA: string;
   perks: string[];
   badgeColor: string;
   minAttendance: number;
