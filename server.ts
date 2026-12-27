@@ -2,6 +2,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool } from 'pg';
 import { config as loadEnv } from 'dotenv';
 import { fileURLToPath } from 'url';
@@ -600,9 +601,49 @@ function getDatabaseUrl(): string {
   ).trim();
 }
 
+interface DbRequestContext {
+  state: DbState;
+  revision: number;
+}
+
 let pool: Pool | null = null;
-let db: DbState = structuredClone(EMPTY_DB);
-let dbRevision = 0;
+let sharedDb: DbState = structuredClone(EMPTY_DB);
+let sharedDbRevision = 0;
+const dbRequestContext = new AsyncLocalStorage<DbRequestContext>();
+const db = new Proxy({} as DbState, {
+  get(_target, property) {
+    return Reflect.get(dbRequestContext.getStore()?.state ?? sharedDb, property);
+  },
+  set(_target, property, value) {
+    return Reflect.set(dbRequestContext.getStore()?.state ?? sharedDb, property, value);
+  },
+});
+
+function getCurrentDb(): DbState {
+  return dbRequestContext.getStore()?.state ?? sharedDb;
+}
+
+function setCurrentDb(state: DbState): void {
+  const context = dbRequestContext.getStore();
+  if (context) {
+    context.state = state;
+  } else {
+    sharedDb = state;
+  }
+}
+
+function getCurrentRevision(): number {
+  return dbRequestContext.getStore()?.revision ?? sharedDbRevision;
+}
+
+function setCurrentRevision(revision: number): void {
+  const context = dbRequestContext.getStore();
+  if (context) {
+    context.revision = revision;
+  } else {
+    sharedDbRevision = revision;
+  }
+}
 
 function normalizeDbState(state: Partial<DbState>): DbState {
   return {
@@ -674,10 +715,10 @@ async function provisionInitialAdmin(state: DbState): Promise<boolean> {
 async function initializeDb(): Promise<void> {
   const connectionString = getDatabaseUrl();
   if (!connectionString) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('DATABASE_URL is required in production; refusing to start with temporary local storage.');
+    if (process.env.NODE_ENV === 'production' || process.env.VERCEL === '1') {
+      throw new Error('DATABASE_URL is required on Vercel or in production; refusing to start with temporary local storage.');
     }
-    db = loadLocalDb();
+    setCurrentDb(loadLocalDb());
     if (process.env.ADMIN_EMAIL || process.env.ADMIN_PASSWORD) {
       await provisionInitialAdmin(db);
       await saveDb();
@@ -704,31 +745,31 @@ async function initializeDb(): Promise<void> {
     );
 
     if (existing.rows[0]) {
-      dbRevision = Number(existing.rows[0].revision);
-      db = normalizeDbState(existing.rows[0].state);
+      setCurrentRevision(Number(existing.rows[0].revision));
+      setCurrentDb(normalizeDbState(existing.rows[0].state));
       if (await provisionInitialAdmin(db)) {
         const updated = await client.query<{ revision: string }>(
           `update club_git_app_state
               set state = $1::jsonb, revision = revision + 1, updated_at = now()
             where id = 1 and revision = $2
             returning revision`,
-          [JSON.stringify(db), dbRevision]
+          [JSON.stringify(getCurrentDb()), getCurrentRevision()]
         );
         if (!updated.rows[0]) {
           throw new Error('PostgreSQL app state changed during administrator recovery.');
         }
-        dbRevision = Number(updated.rows[0].revision);
+        setCurrentRevision(Number(updated.rows[0].revision));
       }
     } else {
-      db = structuredClone(EMPTY_DB);
+      setCurrentDb(structuredClone(EMPTY_DB));
       await provisionInitialAdmin(db);
       const inserted = await client.query<{ revision: string }>(
         `insert into club_git_app_state (id, revision, state)
          values (1, 0, $1::jsonb)
          returning revision`,
-        [JSON.stringify(db)]
+        [JSON.stringify(getCurrentDb())]
       );
-      dbRevision = Number(inserted.rows[0].revision);
+      setCurrentRevision(Number(inserted.rows[0].revision));
     }
     await client.query('commit');
   } catch (error) {
@@ -742,32 +783,43 @@ async function initializeDb(): Promise<void> {
 let saveQueue: Promise<void> = Promise.resolve();
 
 function saveDb(): Promise<void> {
-  const snapshot = JSON.stringify(db);
+  const currentState = getCurrentDb();
+  const snapshot = JSON.stringify(currentState);
   if (!pool) {
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+      fs.writeFileSync(DB_FILE, JSON.stringify(currentState, null, 2));
       return Promise.resolve();
     } catch (error) {
       return Promise.reject(error);
     }
   }
 
-  const write = saveQueue.then(async () => {
+  const context = dbRequestContext.getStore();
+  const write = async () => {
     const result = await pool!.query<{ revision: string }>(
       `update club_git_app_state
           set state = $1::jsonb, revision = revision + 1, updated_at = now()
         where id = 1 and revision = $2
         returning revision`,
-      [snapshot, dbRevision]
+      [snapshot, context?.revision ?? sharedDbRevision]
     );
     if (!result.rows[0]) {
-      throw new Error('PostgreSQL app state changed unexpectedly; restart the API before retrying.');
+      throw Object.assign(
+        new Error('Les données ont changé simultanément. Veuillez réessayer votre action.'),
+        { status: 409 }
+      );
     }
-    dbRevision = Number(result.rows[0].revision);
-  });
-  saveQueue = write.catch(() => undefined);
-  return write;
+    setCurrentRevision(Number(result.rows[0].revision));
+  };
+
+  if (context) {
+    return write();
+  }
+
+  const queuedWrite = saveQueue.then(write);
+  saveQueue = queuedWrite.catch(() => undefined);
+  return queuedWrite;
 }
 
 function getPool(): Pool {
@@ -778,6 +830,26 @@ function getPool(): Pool {
     );
   }
   return pool;
+}
+
+async function loadRequestDbContext(): Promise<DbRequestContext> {
+  const { rows } = await getPool().query<{ revision: string; state: Partial<DbState> }>(
+    'select revision, state from club_git_app_state where id = 1'
+  );
+  const row = rows[0];
+  if (!row) {
+    throw Object.assign(new Error('PostgreSQL app state has not been initialized.'), { status: 503 });
+  }
+  return {
+    state: normalizeDbState(row.state),
+    revision: Number(row.revision),
+  };
+}
+
+function attachRequestDbContext(_req: Request, _res: Response, next: NextFunction): void {
+  void loadRequestDbContext()
+    .then(context => dbRequestContext.run(context, next))
+    .catch(next);
 }
 
 function asyncRoute(
@@ -978,10 +1050,22 @@ function requireRoles(...roles: Role[]) {
   };
 }
 
-async function startServer() {
+let apiAppPromise: Promise<express.Express> | null = null;
+
+export function getApiApp(): Promise<express.Express> {
+  if (!apiAppPromise) {
+    apiAppPromise = createApiApp();
+  }
+  return apiAppPromise;
+}
+
+async function createApiApp(): Promise<express.Express> {
   await initializeDb();
   const app = express();
   app.use(express.json());
+  if (process.env.VERCEL === '1') {
+    app.use(attachRequestDbContext);
+  }
 
   // =========================================================================
   // 1. ROUTES PUBLIQUES (Consultant / Visiteur - Sans Authentification)
@@ -1717,6 +1801,12 @@ async function startServer() {
     });
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = await getApiApp();
+
   // =========================================================================
   // 5. VITE DEV MIDDLEWARE / STATIC DIST
   // =========================================================================
@@ -1740,8 +1830,10 @@ async function startServer() {
   });
 }
 
-startServer().catch(async error => {
-  console.error('Server failed to start:', error);
-  if (pool) await pool.end();
-  process.exitCode = 1;
-});
+if (process.env.VERCEL !== '1') {
+  startServer().catch(async error => {
+    console.error('Server failed to start:', error);
+    if (pool) await pool.end();
+    process.exitCode = 1;
+  });
+}

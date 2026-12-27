@@ -22,23 +22,29 @@ ni configuration `.env.local` n'est nécessaire pour lancer l'application locale
 
 ## Backend PostgreSQL et accès membre
 
-En production, l'API Express utilise PostgreSQL et refuse de démarrer sans
-`DATABASE_URL`. Configurez cette variable sur l'hébergeur du service Node avec
-la même base que `Club-GIT-Website`. La connexion reste exclusivement côté
-serveur. L'API enregistre son état dans `club_git_app_state` et lit les
-candidatures du site public dans `audition_submissions`.
+En production sur Vercel, l'API Express est exposée par les fonctions Vercel
+dans `api/`. Configurez `DATABASE_URL` dans les variables d'environnement du
+projet CLUB-GIT (Production et Preview si nécessaire), avec la même base Neon
+que `Club-GIT-Website`. Les deux projets Vercel ne partagent pas leurs variables
+d'environnement automatiquement. `POSTGRES_URL` et les autres variables Neon
+reconnues sont également acceptées. Redéployez après avoir ajouté ou modifié les
+variables. La connexion reste exclusivement côté serveur. L'API enregistre son
+état dans `club_git_app_state` et lit les candidatures du site public dans
+`audition_submissions`.
 
 Lors du premier démarrage sur une base sans administrateur actif, configurez
-`ADMIN_EMAIL` et `ADMIN_PASSWORD` dans les secrets de l'hébergeur. Le mot de
-passe doit contenir au moins 16 caractères. `ADMIN_NAME` et `ADMIN_MATRICULE`
-sont facultatifs. Les mots de passe sont stockés avec scrypt. Ne placez jamais
-de vraies valeurs dans `.env.example` ni dans le dépôt.
+`ADMIN_EMAIL` et `ADMIN_PASSWORD` dans les variables d'environnement du projet
+Vercel. Le mot de passe doit contenir au moins 16 caractères. `ADMIN_NAME` et
+`ADMIN_MATRICULE` sont facultatifs. Les mots de passe sont stockés avec scrypt.
+Ne placez jamais de vraies valeurs dans `.env.example` ni dans le dépôt.
 
-Déployez l'API comme un service Node.js (Node 22 ou supérieur), avec
-`npm run build` pour construire l'interface et `npm start` pour démarrer
-l'API et le site. Gardez une seule instance Express active : l'état historique
-de l'application est stocké dans un document PostgreSQL unique afin de garder
-les mises à jour atomiques.
+La configuration Vercel construit l'interface avec `npm run build` et route
+les requêtes `/api/*` vers des fonctions Node.js. Chaque requête recharge l'état
+PostgreSQL courant. Les écritures utilisent une révision atomique ; si deux
+écritures concurrentes entrent en conflit, l'API renvoie `409` pour éviter
+d'écraser silencieusement des données. L'état métier reste stocké dans un seul
+document JSONB ; pour un usage fortement concurrent, il faudra migrer vers des
+tables relationnelles.
 
 Les candidatures ne créent pas automatiquement de compte. Depuis l'espace
 administrateur, vous pouvez lier une candidature à un compte déjà existant,
