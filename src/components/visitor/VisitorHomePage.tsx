@@ -145,7 +145,11 @@ export const VisitorHomePage: React.FC = () => {
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {publicProjects.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center text-sm text-slate-500">
+            Rien pour le moment.
+          </div>
+        ) : <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {publicProjects.slice(0, 3).map(proj => (
             <article
               key={proj.id}
@@ -181,12 +185,11 @@ export const VisitorHomePage: React.FC = () => {
               </div>
             </article>
           ))}
-        </div>
+        </div>}
       </section>
 
       {/* Public Events Preview */}
-      {publicEvents.length > 0 && (
-        <section className="space-y-4">
+      <section className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
@@ -198,7 +201,11 @@ export const VisitorHomePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {publicEvents.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center text-sm text-slate-500">
+              Rien pour le moment.
+            </div>
+          ) : <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {publicEvents.map(evt => (
               <div
                 key={evt.id}
@@ -228,9 +235,8 @@ export const VisitorHomePage: React.FC = () => {
                 </div>
               </div>
             ))}
-          </div>
-        </section>
-      )}
+          </div>}
+      </section>
     </div>
   );
 };

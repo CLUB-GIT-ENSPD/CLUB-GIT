@@ -19,7 +19,9 @@ import { InfractionsManager } from './components/dashboard/InfractionsManager';
 import { AdminUsersManager } from './components/dashboard/AdminUsersManager';
 import { AdminInscriptionsPage } from './components/admin/AdminInscriptionsPage';
 import { AdminStatsPage } from './components/admin/AdminStatsPage';
+import { AdminContentPage } from './components/admin/AdminContentPage';
 import { ProjectDetailsModal } from './components/dashboard/ProjectDetailsModal';
+import { MemberCardPage } from './components/dashboard/MemberCardPage';
 
 const AppRouter: React.FC = () => {
   const { currentPath, navigate, currentUser, isAuthenticated, authLoading } = useApp();
@@ -121,6 +123,8 @@ const AppRouter: React.FC = () => {
         return <ForumView />;
       case '/mon-dossier':
         return <InfractionsManager personalOnly />;
+      case '/ma-carte':
+        return <MemberCardPage />;
       // Censeur & Admin
       case '/censeur/qrcodes':
         return currentUser.role === 'censeur' || currentUser.role === 'admin' ? (
@@ -147,6 +151,8 @@ const AppRouter: React.FC = () => {
         return currentUser.role === 'admin' ? <AdminUsersManager /> : <HomeView />;
       case '/admin/statistiques':
         return currentUser.role === 'admin' ? <AdminStatsPage /> : <HomeView />;
+      case '/admin/contenus':
+        return currentUser.role === 'admin' ? <AdminContentPage /> : <HomeView />;
       default:
         return <HomeView />;
     }

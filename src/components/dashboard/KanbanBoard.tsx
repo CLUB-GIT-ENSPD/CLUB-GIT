@@ -1,28 +1,17 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { TaskStatus, TaskPriority } from '../../types';
-import { Plus, CheckCircle2, ArrowRight, ArrowLeft, X } from 'lucide-react';
+import { Plus, CheckCircle2, ArrowRight, ArrowLeft } from 'lucide-react';
 
 export const KanbanBoard: React.FC = () => {
-  const { tasks, projects, directoryUsers, currentUser, updateTaskStatus, createTask } = useApp();
+  const { tasks, projects, currentUser, updateTaskStatus, navigate } = useApp();
 
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
   const [mobileColumn, setMobileColumn] = useState<TaskStatus>('todo');
-  const [isNewTaskModalOpen, setIsNewTaskModalOpen] = useState(false);
-
-  const [taskForm, setTaskForm] = useState({
-    title: '',
-    description: '',
-    projectId: projects[0]?.id || '',
-    assignedToId: currentUser?.id || directoryUsers[0]?.id || '',
-    priority: 'Moyenne' as TaskPriority,
-    points: 40,
-    dueDate: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
-  });
 
   if (!currentUser) return null;
 
-  const canCreateTask = currentUser.role === 'chef_projet' || currentUser.role === 'admin';
+  const canCreateTask = currentUser.role === 'admin';
 
   const columns: { id: TaskStatus; title: string; short: string }[] = [
     { id: 'todo', title: 'À faire', short: 'À faire' },
@@ -34,40 +23,6 @@ export const KanbanBoard: React.FC = () => {
   const filteredTasks = selectedProjectId === 'all'
     ? tasks
     : tasks.filter(t => t.projectId === selectedProjectId);
-
-  const handleCreateTask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!taskForm.title) return;
-
-    const projId = taskForm.projectId || projects[0]?.id || '';
-    const assigneeId = taskForm.assignedToId || currentUser.id;
-    const proj = projects.find(p => p.id === projId);
-    const assignee = directoryUsers.find(u => u.id === assigneeId) || currentUser;
-
-    await createTask({
-      projectId: projId,
-      projectTitle: proj ? proj.title : 'Projet GIT',
-      title: taskForm.title,
-      description: taskForm.description,
-      assignedToId: assignee.id,
-      assignedToName: assignee.name,
-      status: 'todo',
-      priority: taskForm.priority,
-      points: Number(taskForm.points),
-      dueDate: taskForm.dueDate,
-    });
-
-    setIsNewTaskModalOpen(false);
-    setTaskForm({
-      title: '',
-      description: '',
-      projectId: projects[0]?.id || '',
-      assignedToId: currentUser.id,
-      priority: 'Moyenne',
-      points: 40,
-      dueDate: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
-    });
-  };
 
   const getPriorityStyle = (priority: TaskPriority) => {
     switch (priority) {
@@ -219,11 +174,11 @@ export const KanbanBoard: React.FC = () => {
 
           {canCreateTask && (
             <button
-              onClick={() => setIsNewTaskModalOpen(true)}
+              onClick={() => navigate('/admin/contenus')}
               className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white dark:text-slate-950 bg-slate-900 dark:bg-white rounded-xl hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
-              <span>Ajouter</span>
+              <span>Gérer</span>
             </button>
           )}
         </div>
@@ -258,139 +213,6 @@ export const KanbanBoard: React.FC = () => {
         {columns.map(col => renderColumn(col.id, col.title))}
       </div>
 
-      {/* New Task Modal */}
-      {isNewTaskModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4"
-          onClick={() => setIsNewTaskModalOpen(false)}
-        >
-          <div
-            className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-10 h-1 bg-slate-200 dark:bg-slate-700 rounded-full mx-auto mb-4 sm:hidden" />
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Nouvelle tâche
-              </h3>
-              <button onClick={() => setIsNewTaskModalOpen(false)} className="text-slate-400 hover:text-slate-700">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateTask} className="space-y-3 text-xs">
-              <div>
-                <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                  Titre *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="ex: Implémenter le routage Dijkstra"
-                  value={taskForm.title}
-                  onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                  Description
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Détails techniques attendus..."
-                  value={taskForm.description}
-                  onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Projet</label>
-                  <select
-                    value={taskForm.projectId}
-                    onChange={(e) => setTaskForm({ ...taskForm, projectId: e.target.value })}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                  >
-                    {projects.map(p => (
-                      <option key={p.id} value={p.id}>{p.title}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Assigné à</label>
-                  <select
-                    value={taskForm.assignedToId}
-                    onChange={(e) => setTaskForm({ ...taskForm, assignedToId: e.target.value })}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                  >
-                    {directoryUsers.map(u => (
-                      <option key={u.id} value={u.id}>{u.name} ({u.level})</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Priorité</label>
-                  <select
-                    value={taskForm.priority}
-                    onChange={(e) => setTaskForm({ ...taskForm, priority: e.target.value as TaskPriority })}
-                    className="w-full min-h-[40px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                  >
-                    <option value="Basse">Basse</option>
-                    <option value="Moyenne">Moyenne</option>
-                    <option value="Haute">Haute</option>
-                    <option value="Urgente">Urgente</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Points</label>
-                  <input
-                    type="number"
-                    min="10"
-                    max="150"
-                    value={taskForm.points}
-                    onChange={(e) => setTaskForm({ ...taskForm, points: Number(e.target.value) })}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Échéance</label>
-                  <input
-                    type="date"
-                    value={taskForm.dueDate}
-                    onChange={(e) => setTaskForm({ ...taskForm, dueDate: e.target.value })}
-                    className="w-full min-h-[40px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsNewTaskModalOpen(false)}
-                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  className="min-h-[40px] px-4 py-2 text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg font-semibold"
-                >
-                  Ajouter au sprint
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

@@ -35,6 +35,7 @@ interface MemberForm {
   telephone: string;
   matricule: string;
   level: string;
+  filiere: string;
   pole: Pole;
 }
 
@@ -44,6 +45,7 @@ const EMPTY_FORM: MemberForm = {
   telephone: '',
   matricule: '',
   level: 'GIT 1',
+  filiere: 'Informatique',
   pole: 'Dev & Cloud',
 };
 
@@ -134,7 +136,8 @@ export const AdminInscriptionsPage: React.FC = () => {
   const renderProfileFields = (
     values: MemberForm,
     update: React.Dispatch<React.SetStateAction<MemberForm>>,
-    includeIdentity: boolean
+    includeIdentity: boolean,
+    includeFiliere = false
   ) => (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
       {includeIdentity && (
@@ -163,6 +166,15 @@ export const AdminInscriptionsPage: React.FC = () => {
           {LEVELS.map(level => <option key={level} value={level}>{level}</option>)}
         </select>
       </label>
+      {(includeIdentity || includeFiliere) && (
+        <label className="space-y-1">
+          <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Filière académique</span>
+          <select className={inputClass} value={values.filiere} onChange={e => update(prev => ({ ...prev, filiere: e.target.value }))}>
+            <option value="Informatique">Informatique</option>
+            <option value="Télécoms">Télécoms</option>
+          </select>
+        </label>
+      )}
       <label className="space-y-1">
         <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Pôle</span>
         <select className={inputClass} value={values.pole} onChange={e => update(prev => ({ ...prev, pole: e.target.value as Pole }))}>
@@ -305,7 +317,8 @@ export const AdminInscriptionsPage: React.FC = () => {
                         {renderProfileFields(
                           form,
                           setForm,
-                          false
+                          false,
+                          !applicant.track
                         )}
                       </div>
                     )}
@@ -330,7 +343,11 @@ export const AdminInscriptionsPage: React.FC = () => {
                       ) : (
                         <button
                           onClick={() => {
-                            setForm({ ...EMPTY_FORM, level: matchedLevel });
+                            setForm({
+                              ...EMPTY_FORM,
+                              level: matchedLevel,
+                              filiere: applicant.track === 'telecoms' ? 'Télécoms' : 'Informatique',
+                            });
                             setCreatingFor(applicant.id);
                             setError(null);
                           }}

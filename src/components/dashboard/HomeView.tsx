@@ -89,6 +89,13 @@ export const HomeView: React.FC = () => {
                   <Users className="w-4 h-4 text-slate-500" />
                   <span>Utilisateurs</span>
                 </button>
+                <button
+                  onClick={() => navigate('/admin/contenus')}
+                  className="flex-1 sm:flex-none min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <Calendar className="w-4 h-4 text-slate-500" />
+                  <span>Gérer les contenus</span>
+                </button>
               </>
             ) : isCenseur ? (
               <>
@@ -226,7 +233,9 @@ export const HomeView: React.FC = () => {
                 </button>
               </div>
 
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {tasks.length === 0 ? (
+                <div className="px-5 py-8 text-center text-xs text-slate-500">Rien pour le moment.</div>
+              ) : <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {openTasks.slice(0, 4).map(task => (
                   <div
                     key={task.id}
@@ -262,7 +271,7 @@ export const HomeView: React.FC = () => {
                     <span>Toutes les tâches du sprint sont terminées.</span>
                   </div>
                 )}
-              </div>
+              </div>}
             </section>
           )}
 
@@ -281,7 +290,9 @@ export const HomeView: React.FC = () => {
               </button>
             </div>
 
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {projects.length === 0 ? (
+              <div className="px-5 py-8 text-center text-xs text-slate-500">Rien pour le moment.</div>
+            ) : <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {projects.slice(0, 3).map(proj => (
                 <button
                   key={proj.id}
@@ -296,7 +307,7 @@ export const HomeView: React.FC = () => {
                         className="w-full h-full object-cover"
                         referrerPolicy="no-referrer"
                       />
-                    </div>
+                      </div>
                     <div className="min-w-0">
                       <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
                         {proj.title}
@@ -315,7 +326,7 @@ export const HomeView: React.FC = () => {
                   </div>
                 </button>
               ))}
-            </div>
+            </div>}
           </section>
         </div>
 
@@ -365,7 +376,7 @@ export const HomeView: React.FC = () => {
             )}
           </section>
 
-          {nextEvent && !isCenseur && (
+          {!isCenseur && (nextEvent ? (
             <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
               <div className="aspect-[16/9] w-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                 <img
@@ -399,7 +410,11 @@ export const HomeView: React.FC = () => {
                 </div>
               </div>
             </section>
-          )}
+          ) : (
+            <section className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center text-sm text-slate-500">
+              Rien pour le moment.
+            </section>
+          ))}
         </div>
       </div>
     </div>

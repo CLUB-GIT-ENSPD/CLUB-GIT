@@ -20,8 +20,10 @@ import {
   LogOut,
   UserCheck,
   BarChart3,
+  FolderPlus,
   Globe,
   FileWarning,
+  CreditCard,
   X,
   ChevronRight,
   CheckCircle2,
@@ -73,6 +75,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   // 1. Espace Utilisateur Connecté
   const memberNavItems: NavLinkItem[] = [
     { path: '/dashboard', label: 'Tableau de bord', shortLabel: 'Accueil', icon: <Home className="w-4 h-4" /> },
+    { path: '/ma-carte', label: 'Ma carte de membre', shortLabel: 'Ma carte', icon: <CreditCard className="w-4 h-4" /> },
     { path: '/projects', label: 'Projets du club', shortLabel: 'Projets', icon: <FolderKanban className="w-4 h-4" /> },
     ...(!isCenseur
       ? [{ path: '/mes-taches', label: 'Tâches du sprint', shortLabel: 'Tâches', icon: <CheckSquare className="w-4 h-4" /> }]
@@ -114,6 +117,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           badge: adminInscriptions.length > 0 ? adminInscriptions.length : undefined,
         },
         { path: '/admin/utilisateurs', label: 'Utilisateurs & Rôles', shortLabel: 'Utilisateurs', icon: <Users className="w-4 h-4" /> },
+        { path: '/admin/contenus', label: 'Projets, tâches & événements', shortLabel: 'Contenus', icon: <FolderPlus className="w-4 h-4" /> },
         { path: '/admin/statistiques', label: 'Statistiques', shortLabel: 'Stats', icon: <BarChart3 className="w-4 h-4" /> },
       ]
     : [];
@@ -122,6 +126,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
   const pageTitles: Record<string, string> = {
     '/dashboard': 'Tableau de bord',
+    '/ma-carte': 'Ma carte de membre',
     '/projects': 'Projets du club',
     '/mes-taches': 'Tâches du sprint',
     '/presences': 'Présences QR',
@@ -135,6 +140,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     '/admin/inscriptions': 'Propositions de comptes',
     '/admin/utilisateurs': 'Gestion des utilisateurs',
     '/admin/statistiques': 'Statistiques du club',
+    '/admin/contenus': 'Gestion des contenus',
   };
 
   // Mobile bottom nav: pick 4 role-appropriate primary items + "Plus"

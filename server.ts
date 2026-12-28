@@ -25,6 +25,7 @@ interface DbUser {
   role: Role;
   status: UserStatus;
   pole: string;
+  filiere?: string;
   matricule: string;
   level: string;
   points: number;
@@ -644,12 +645,30 @@ function setCurrentRevision(revision: number): void {
   }
 }
 
+const DEMO_PROJECT_IDS = new Set(['proj-1', 'proj-2', 'proj-3', 'proj-4', 'proj-5']);
+const DEMO_TASK_IDS = new Set(['tsk-1', 'tsk-2', 'tsk-3', 'tsk-4', 'tsk-5', 'tsk-6']);
+const DEMO_EVENT_IDS = new Set(['evt-1', 'evt-2']);
+
 function normalizeDbState(state: Partial<DbState>): DbState {
-  return {
+  const normalized: DbState = {
     ...structuredClone(EMPTY_DB),
     ...state,
     setupInvites: Array.isArray(state.setupInvites) ? state.setupInvites : [],
   };
+  normalized.projects = normalized.projects.filter(project => !DEMO_PROJECT_IDS.has(project.id));
+  normalized.tasks = normalized.tasks.filter(task =>
+    !DEMO_TASK_IDS.has(task.id) && !DEMO_PROJECT_IDS.has(task.projectId)
+  );
+  normalized.events = normalized.events.filter(event => !DEMO_EVENT_IDS.has(event.id));
+  normalized.candidatures = normalized.candidatures.filter(
+    candidature => !DEMO_PROJECT_IDS.has(candidature.projectId)
+  );
+  normalized.eventRegistrations = Object.fromEntries(
+    Object.entries(normalized.eventRegistrations).filter(([eventId]) =>
+      normalized.events.some(event => event.id === eventId)
+    )
+  );
+  return normalized;
 }
 
 function loadLocalDb(): DbState {
@@ -658,6 +677,10 @@ function loadLocalDb(): DbState {
   if (!fs.existsSync(DB_FILE)) {
     state = structuredClone(SEED_DATA);
     state.users = [];
+    state.projects = [];
+    state.tasks = [];
+    state.events = [];
+    state.eventRegistrations = {};
     fs.writeFileSync(DB_FILE, JSON.stringify(state, null, 2));
   } else {
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
@@ -948,6 +971,7 @@ function createMemberAccount(input: {
   matricule: string;
   level: string;
   pole: string;
+  filiere: string;
   sourceSubmissionId?: string;
 }, createdBy: string): { user: DbUser; setupUrl: string } {
   const name = input.name.trim();
@@ -963,6 +987,8 @@ function createMemberAccount(input: {
     matricule.length > 40 ||
     !input.level.trim() ||
     input.level.trim().length > 40 ||
+    !input.filiere.trim() ||
+    input.filiere.trim().length > 80 ||
     !isValidPole(input.pole)
   ) {
     throw Object.assign(new Error('Informations de membre invalides.'), { status: 400 });
@@ -989,6 +1015,7 @@ function createMemberAccount(input: {
     role: 'membre',
     status: 'en_attente',
     pole: input.pole,
+    filiere: input.filiere.trim(),
     matricule,
     level: input.level.trim(),
     points: 0,
@@ -1017,9 +1044,13 @@ function activeAdminCount(): number {
   return db.users.filter(user => user.role === 'admin' && user.status === 'actif').length;
 }
 
-function sanitizeUser(u: DbUser) {
+function sanitizeUser(u: DbUser, includeFiliere = true) {
   const { passwordHash, sourceSubmissionId, ...rest } = u;
-  return { ...rest, avatar: '' };
+  const filiere = includeFiliere
+    ? u.filiere?.trim() ||
+      (/^télécoms?\b/i.test(u.level) ? 'Télécoms' : /^git\b/i.test(u.level) ? 'Informatique' : undefined)
+    : undefined;
+  return { ...rest, filiere, avatar: '' };
 }
 
 interface AuthRequest extends Request {
@@ -1197,21 +1228,34 @@ async function createApiApp(): Promise<express.Express> {
     res.json({ data: db.projects });
   });
 
-  app.post('/api/projects', requireAuth, requireRoles('chef_projet', 'admin'), asyncRoute(async (req: AuthRequest, res) => {
-    const { title, shortDesc, fullDesc, pole, status, tags } = req.body || {};
-    if (!title || !shortDesc) {
-      res.status(400).json({ message: 'Titre et résumé requis.' });
+  app.post('/api/projects', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
+    const { title, shortDesc, fullDesc, pole, status, tags, leadId } = req.body || {};
+    const lead = db.users.find(user =>
+      user.id === leadId &&
+      user.status === 'actif' &&
+      (user.role === 'chef_projet' || user.role === 'admin')
+    );
+    if (
+      typeof title !== 'string' || !title.trim() || title.length > 140 ||
+      typeof shortDesc !== 'string' || !shortDesc.trim() || shortDesc.length > 300 ||
+      (fullDesc !== undefined && (typeof fullDesc !== 'string' || fullDesc.length > 5000)) ||
+      !isValidPole(pole) ||
+      !['En R&D', 'En production', 'Prototype', 'Terminé', 'Hackathon'].includes(status) ||
+      !lead ||
+      (tags !== undefined && (!Array.isArray(tags) || tags.some((tag: unknown) => typeof tag !== 'string')))
+    ) {
+      res.status(400).json({ message: 'Informations du projet invalides ou responsable non actif/autorisé.' });
       return;
     }
     const proj = {
-      id: `proj-${Date.now()}`,
-      title,
-      shortDesc,
-      fullDesc: fullDesc || shortDesc,
-      pole: pole || 'Dev & Cloud',
-      status: status || 'En R&D',
-      leadId: req.user!.id,
-      leadName: req.user!.name,
+      id: `proj-${crypto.randomUUID()}`,
+      title: title.trim(),
+      shortDesc: shortDesc.trim(),
+      fullDesc: typeof fullDesc === 'string' && fullDesc.trim() ? fullDesc.trim() : shortDesc.trim(),
+      pole,
+      status,
+      leadId: lead.id,
+      leadName: lead.name,
       image: '/src/assets/images/hero_enspd_tech_hub_1794513911161.jpg',
       tags: Array.isArray(tags) ? tags : [],
       membersCount: 1,
@@ -1227,6 +1271,14 @@ async function createApiApp(): Promise<express.Express> {
 
   app.post('/api/projects/:id/candidater', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
     const projectId = req.params.id;
+    if (!db.projects.some(project => project.id === projectId)) {
+      res.status(404).json({ message: 'Projet introuvable.' });
+      return;
+    }
+    if (db.projects.some(project => project.id === projectId && project.leadId === req.user!.id)) {
+      res.status(409).json({ message: 'Vous êtes déjà responsable de ce projet.' });
+      return;
+    }
     const { motivation } = req.body || {};
     const existing = db.candidatures.find(c => c.projectId === projectId && c.userId === req.user!.id);
     if (existing) {
@@ -1251,24 +1303,51 @@ async function createApiApp(): Promise<express.Express> {
     res.json({ data: db.candidatures.filter(c => c.userId === req.user!.id) });
   });
 
-  app.get('/api/tasks', requireAuth, (_req, res) => {
-    res.json({ data: db.tasks });
-  });
-
-  app.post('/api/tasks', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
-    const { projectId, title, description, assignedToId, priority, points, dueDate } = req.body || {};
-    if (!title) {
-      res.status(400).json({ message: 'Titre de tâche requis.' });
+  app.get('/api/tasks', requireAuth, (req: AuthRequest, res) => {
+    if (req.user!.role === 'admin') {
+      res.json({ data: db.tasks });
       return;
     }
-    const proj = db.projects.find(p => p.id === projectId);
-    const assignee = db.users.find(u => u.id === assignedToId) || req.user!;
+    const visibleProjectIds = new Set([
+      ...db.projects.filter(project => project.leadId === req.user!.id).map(project => project.id),
+      ...db.candidatures
+        .filter(application => application.userId === req.user!.id && application.status === 'accepted')
+        .map(application => application.projectId),
+    ]);
+    res.json({ data: db.tasks.filter(task => visibleProjectIds.has(task.projectId)) });
+  });
+
+  app.post('/api/tasks', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
+    const { projectId, title, description, assignedToId, priority, points, dueDate } = req.body || {};
+    const proj = db.projects.find(project => project.id === projectId);
+    const assignee = db.users.find(user =>
+      user.id === assignedToId &&
+      user.status === 'actif' &&
+      (user.id === proj?.leadId ||
+        db.candidatures.some(application =>
+          application.projectId === projectId &&
+          application.userId === user.id &&
+          application.status === 'accepted'
+        ))
+    );
+    if (
+      !proj ||
+      typeof title !== 'string' || !title.trim() || title.length > 140 ||
+      (description !== undefined && typeof description !== 'string') ||
+      !assignee ||
+      !['Basse', 'Moyenne', 'Haute', 'Urgente'].includes(priority) ||
+      !Number.isInteger(Number(points)) || Number(points) < 1 || Number(points) > 500 ||
+      typeof dueDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)
+    ) {
+      res.status(400).json({ message: 'Projet, titre, membre assigné, priorité, points et échéance valides requis.' });
+      return;
+    }
     const newTask = {
-      id: `tsk-${Date.now()}`,
-      projectId: projectId || db.projects[0]?.id,
-      projectTitle: proj ? proj.title : 'Projet GIT',
-      title,
-      description: description || '',
+      id: `tsk-${crypto.randomUUID()}`,
+      projectId,
+      projectTitle: proj.title,
+      title: title.trim(),
+      description: typeof description === 'string' ? description.trim() : '',
       assignedToId: assignee.id,
       assignedToName: assignee.name,
       status: 'todo',
@@ -1502,10 +1581,30 @@ async function createApiApp(): Promise<express.Express> {
   }));
 
   // Événements (inscription membre connecté)
+  app.get('/api/events/registered', requireAuth, (req: AuthRequest, res) => {
+    const registered = Object.entries(db.eventRegistrations)
+      .filter(([, userIds]) => userIds.includes(req.user!.id))
+      .map(([eventId]) => eventId);
+    res.json({ data: registered });
+  });
+
   app.post('/api/events/:id/register', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
     const event = db.events.find(e => e.id === req.params.id);
     if (!event) {
       res.status(404).json({ message: 'Événement introuvable.' });
+      return;
+    }
+    if (
+      event.projectId &&
+      req.user!.role !== 'admin' &&
+      !db.projects.some(project => project.id === event.projectId && project.leadId === req.user!.id) &&
+      !db.candidatures.some(application =>
+        application.projectId === event.projectId &&
+        application.userId === req.user!.id &&
+        application.status === 'accepted'
+      )
+    ) {
+      res.status(403).json({ message: 'Vous devez être membre du projet pour vous inscrire à cet événement.' });
       return;
     }
     const list = db.eventRegistrations[event.id] || [];
@@ -1528,7 +1627,7 @@ async function createApiApp(): Promise<express.Express> {
   app.get('/api/users/directory', requireAuth, (_req, res) => {
     const active = db.users
       .filter(u => u.status === 'actif')
-      .map(sanitizeUser);
+      .map(user => sanitizeUser(user, false));
     res.json({ data: active });
   });
 
@@ -1537,6 +1636,84 @@ async function createApiApp(): Promise<express.Express> {
   // =========================================================================
   app.get('/api/admin/inscriptions', requireAuth, requireRoles('admin'), asyncRoute(async (_req, res) => {
     res.json({ data: await listUnlinkedApplications() });
+  }));
+
+  app.get('/api/admin/project-applications', requireAuth, requireRoles('admin'), (_req, res) => {
+    const applications = db.candidatures
+      .map(application => ({
+        ...application,
+        projectTitle: db.projects.find(project => project.id === application.projectId)?.title || 'Projet supprimé',
+        email: db.users.find(user => user.id === application.userId)?.email || '',
+      }));
+    res.json({ data: applications });
+  });
+
+  app.put(
+    '/api/admin/project-applications/:id/decision',
+    requireAuth,
+    requireRoles('admin'),
+    asyncRoute(async (req, res) => {
+      const { status } = req.body || {};
+      if (status !== 'accepted' && status !== 'rejected') {
+        res.status(400).json({ message: 'Décision invalide.' });
+        return;
+      }
+      const application = db.candidatures.find(
+        candidate => candidate.id === req.params.id && candidate.status === 'en_attente'
+      );
+      if (!application) {
+        res.status(404).json({ message: 'Candidature en attente introuvable.' });
+        return;
+      }
+      const member = db.users.find(
+        user => user.id === application.userId && user.status === 'actif'
+      );
+      const project = db.projects.find(project => project.id === application.projectId);
+      if (!member || !project) {
+        res.status(409).json({ message: 'Le membre ou le projet n’est plus disponible.' });
+        return;
+      }
+      application.status = status;
+      if (status === 'accepted') project.membersCount += 1;
+      await saveDb();
+      res.json({ data: application });
+    })
+  );
+
+  app.post('/api/admin/events', requireAuth, requireRoles('admin'), asyncRoute(async (req, res) => {
+    const { projectId, title, type, date, time, location, description, speaker, capacity, bannerImage } = req.body || {};
+    if (
+      (projectId !== undefined && (typeof projectId !== 'string' || !db.projects.some(project => project.id === projectId))) ||
+      typeof title !== 'string' || !title.trim() || title.length > 140 ||
+      !['Hackathon', 'Atelier', 'Conférence', 'Assemblée'].includes(type) ||
+      typeof date !== 'string' || !date.trim() || date.length > 80 ||
+      typeof time !== 'string' || !time.trim() || time.length > 80 ||
+      typeof location !== 'string' || !location.trim() || location.length > 180 ||
+      typeof description !== 'string' || !description.trim() || description.length > 3000 ||
+      (speaker !== undefined && (typeof speaker !== 'string' || speaker.length > 120)) ||
+      !Number.isInteger(Number(capacity)) || Number(capacity) < 1 || Number(capacity) > 10000
+    ) {
+      res.status(400).json({ message: 'Informations d’événement invalides.' });
+      return;
+    }
+    const event = {
+      id: `evt-${crypto.randomUUID()}`,
+      ...(projectId ? { projectId } : {}),
+      title: title.trim(),
+      type,
+      date: date.trim(),
+      time: time.trim(),
+      location: location.trim(),
+      description: description.trim(),
+      ...(typeof speaker === 'string' && speaker.trim() ? { speaker: speaker.trim() } : {}),
+      registeredCount: 0,
+      capacity: Number(capacity),
+      bannerImage: typeof bannerImage === 'string' && bannerImage.startsWith('/') ? bannerImage : '/src/assets/images/hero_enspd_tech_hub_1794513911161.jpg',
+      isUpcoming: true,
+    };
+    db.events.unshift(event);
+    await saveDb();
+    res.status(201).json({ data: event });
   }));
 
   app.post(
@@ -1564,6 +1741,12 @@ async function createApiApp(): Promise<express.Express> {
 
       const { matricule, pole } = req.body || {};
       const levelInput = typeof req.body?.level === 'string' ? req.body.level.trim() : '';
+      const requestedFiliere = typeof req.body?.filiere === 'string' ? req.body.filiere : '';
+      const filiere = submission.track === 'telecoms'
+        ? 'Télécoms'
+        : submission.track === 'informatique'
+          ? 'Informatique'
+          : requestedFiliere;
       const discipline = submission.track === 'telecoms' ? 'Télécoms' : 'GIT';
       const level = levelInput || (submission.level ? `${discipline} ${submission.level}` : '');
       if (
@@ -1574,10 +1757,11 @@ async function createApiApp(): Promise<express.Express> {
         !matricule.trim() ||
         typeof pole !== 'string' ||
         !isValidPole(pole) ||
+        !filiere.trim() ||
         !level
       ) {
         res.status(400).json({
-          message: 'La candidature doit avoir un nom et un email valides. Matricule, niveau et pôle sont requis.',
+          message: 'La candidature doit avoir un nom et un email valides. Matricule, niveau, filière et pôle sont requis.',
         });
         return;
       }
@@ -1588,6 +1772,7 @@ async function createApiApp(): Promise<express.Express> {
         telephone: submission.whatsapp,
         matricule,
         pole,
+        filiere,
         level,
         sourceSubmissionId: submission.id,
       }, req.user!.id);
@@ -1608,8 +1793,12 @@ async function createApiApp(): Promise<express.Express> {
         return;
       }
 
-      const { rows } = await getPool().query<{ id: string; email: string }>(
-        'select id, email from audition_submissions where id = $1',
+      const { rows } = await getPool().query<{
+        id: string;
+        email: string;
+        track: 'informatique' | 'telecoms' | null;
+      }>(
+        'select id, email, track from audition_submissions where id = $1',
         [submissionId]
       );
       const submission = rows[0];
@@ -1632,6 +1821,9 @@ async function createApiApp(): Promise<express.Express> {
       }
 
       user.sourceSubmissionId = submissionId;
+      if (!user.filiere && submission.track) {
+        user.filiere = submission.track === 'telecoms' ? 'Télécoms' : 'Informatique';
+      }
       await saveDb();
       res.json({ message: 'Candidature liée au compte existant.' });
     })
@@ -1647,7 +1839,7 @@ async function createApiApp(): Promise<express.Express> {
   });
 
   app.post('/api/admin/users', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
-    const { name, email, telephone, matricule, level, pole } = req.body || {};
+    const { name, email, telephone, matricule, level, pole, filiere } = req.body || {};
     if (
       typeof name !== 'string' ||
       !name.trim() ||
@@ -1661,9 +1853,12 @@ async function createApiApp(): Promise<express.Express> {
       typeof level !== 'string' ||
       !level.trim() ||
       level.length > 40 ||
+      typeof filiere !== 'string' ||
+      !filiere.trim() ||
+      filiere.trim().length > 80 ||
       !isValidPole(pole)
     ) {
-      res.status(400).json({ message: 'Nom, email, matricule, niveau et pôle valides sont requis.' });
+      res.status(400).json({ message: 'Nom, email, matricule, niveau, filière et pôle valides sont requis.' });
       return;
     }
 
@@ -1674,6 +1869,7 @@ async function createApiApp(): Promise<express.Express> {
       matricule,
       level,
       pole,
+      filiere,
     }, req.user!.id);
     await saveDb();
     res.status(201).json({ data: { user: sanitizeUser(user), setupUrl } });

@@ -54,6 +54,13 @@ un lien à usage unique valable 48 heures pour choisir son propre mot de passe.
 L'inscription publique directe et les comptes de démonstration visibles sont
 désactivés.
 
+Les projets, tâches et événements ne sont plus préchargés avec des exemples.
+L'administrateur les crée dans « Gestion des contenus ». Une demande pour
+rejoindre un projet reste en attente jusqu'à son approbation ; seuls les membres
+approuvés et le responsable du projet peuvent être choisis pour ses tâches.
+Un événement lié à un projet est réservable uniquement par ses membres approuvés
+et son responsable. Les événements généraux restent ouverts aux membres actifs.
+
 Les points débloquent les cinq niveaux existants et leurs avantages non
 monétaires. Le seuil d'assiduité de chaque niveau est conservé ; les montants
 en FCFA ont été retirés. La validation du compte attribue les 50 points de

@@ -14,9 +14,7 @@ import {
   AdminStats,
 } from '../types';
 import {
-  INITIAL_PROJECTS,
   INITIAL_USERS,
-  CLUB_EVENTS,
 } from '../data/mockData';
 import { apiRequest, getStoredToken, setStoredToken } from '../lib/api';
 
@@ -28,6 +26,11 @@ export interface Candidature {
   motivation: string;
   status: string;
   createdAt: string;
+}
+
+export interface AdminProjectApplication extends Candidature {
+  projectTitle: string;
+  email: string;
 }
 
 export interface AdminApplication {
@@ -77,6 +80,7 @@ interface AppContextType {
   registeredEventIds: string[];
   // Admin data
   adminInscriptions: AdminApplication[];
+  adminProjectApplications: AdminProjectApplication[];
   adminUsers: User[];
   adminStats: AdminStats | null;
   // UI state
@@ -88,8 +92,8 @@ interface AppContextType {
   refreshAuthenticatedData: () => Promise<void>;
   refreshAdminData: () => Promise<void>;
   updateTaskStatus: (taskId: string, newStatus: TaskStatus) => Promise<void>;
-  createTask: (task: Omit<Task, 'id' | 'createdAt'>) => Promise<void>;
-  createProject: (project: Omit<Project, 'id' | 'membersCount' | 'progress' | 'tasksCount' | 'completedTasks'>) => Promise<void>;
+  createTask: (task: Omit<Task, 'id' | 'createdAt'>) => Promise<boolean>;
+  createProject: (project: Omit<Project, 'id' | 'membersCount' | 'progress' | 'tasksCount' | 'completedTasks'>) => Promise<boolean>;
   applyToProject: (projectId: string, motivation?: string) => Promise<void>;
   recordAttendanceScan: (code: string) => Promise<{ success: boolean; message: string; points?: number }>;
   createSession: (session: { title: string; location: string; pointsAwarded: number }) => Promise<AttendanceSession | null>;
@@ -100,6 +104,8 @@ interface AppContextType {
   addForumReply: (postId: string, content: string) => Promise<void>;
   upvoteForumPost: (postId: string) => Promise<void>;
   registerEvent: (eventId: string) => Promise<boolean>;
+  createEvent: (event: Omit<EventItem, 'id' | 'registeredCount'>) => Promise<boolean>;
+  decideProjectApplication: (applicationId: string, status: 'accepted' | 'rejected') => Promise<void>;
   // Admin Actions
   fetchAdminUsers: (role?: string, statut?: string) => Promise<void>;
   updateUserRole: (userId: string, newRole: Role) => Promise<void>;
@@ -129,16 +135,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Public datasets (with offline cache fallback)
   const [publicProjects, setPublicProjects] = useState<Project[]>(() => {
-    const cached = localStorage.getItem('club_git_pub_projects');
-    return cached ? JSON.parse(cached) : INITIAL_PROJECTS;
+    return [];
   });
   const [publicTopMembers, setPublicTopMembers] = useState<User[]>(() => {
     const cached = localStorage.getItem('club_git_pub_members');
     return cached ? JSON.parse(cached) : INITIAL_USERS;
   });
   const [publicEvents, setPublicEvents] = useState<EventItem[]>(() => {
-    const cached = localStorage.getItem('club_git_pub_events');
-    return cached ? JSON.parse(cached) : CLUB_EVENTS;
+    return [];
   });
 
   // Authenticated datasets
@@ -148,7 +152,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [attendances, setAttendances] = useState<AttendanceRecord[]>([]);
   const [infractions, setInfractions] = useState<Infraction[]>([]);
   const [forumPosts, setForumPosts] = useState<ForumPost[]>([]);
-  const [events, setEvents] = useState<EventItem[]>(CLUB_EVENTS);
+  const [events, setEvents] = useState<EventItem[]>([]);
   const [directoryUsers, setDirectoryUsers] = useState<User[]>([]);
   const [candidatures, setCandidatures] = useState<Candidature[]>([]);
   const [registeredEventIds, setRegisteredEventIds] = useState<string[]>(() => {
@@ -158,6 +162,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Strict Admin datasets
   const [adminInscriptions, setAdminInscriptions] = useState<AdminApplication[]>([]);
+  const [adminProjectApplications, setAdminProjectApplications] = useState<AdminProjectApplication[]>([]);
   const [adminUsers, setAdminUsers] = useState<User[]>([]);
   const [adminStats, setAdminStats] = useState<AdminStats | null>(null);
 
@@ -235,12 +240,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshAdminData = useCallback(async () => {
     try {
-      const [inscr, usersRes, statsRes] = await Promise.all([
+      const [inscr, projectAppsRes, usersRes, statsRes] = await Promise.all([
         apiRequest<{ data: AdminApplication[] }>('/admin/inscriptions'),
+        apiRequest<{ data: AdminProjectApplication[] }>('/admin/project-applications'),
         apiRequest<User[]>('/admin/users'),
         apiRequest<AdminStats>('/admin/stats'),
       ]);
       setAdminInscriptions(Array.isArray(inscr.data) ? inscr.data : []);
+      setAdminProjectApplications(Array.isArray(projectAppsRes.data) ? projectAppsRes.data : []);
       setAdminUsers(Array.isArray(usersRes) ? usersRes : []);
       setAdminStats(statsRes || null);
     } catch (err: any) {
@@ -250,7 +257,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshAuthenticatedData = useCallback(async () => {
     try {
-      const [projRes, taskRes, sesRes, attRes, infRes, forumRes, dirRes, candRes, evtRes] = await Promise.all([
+      const [projRes, taskRes, sesRes, attRes, infRes, forumRes, dirRes, candRes, evtRes, registeredRes] = await Promise.all([
         apiRequest<{ data: Project[] }>('/projects'),
         apiRequest<{ data: Task[] }>('/tasks'),
         apiRequest<{ data: AttendanceSession[] }>('/sessions'),
@@ -260,6 +267,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         apiRequest<{ data: User[] }>('/users/directory'),
         apiRequest<{ data: Candidature[] }>('/mes-candidatures'),
         apiRequest<{ data: EventItem[] }>('/public/events'),
+        apiRequest<{ data: string[] }>('/events/registered'),
       ]);
       setProjects(projRes.data || []);
       setTasks(taskRes.data || []);
@@ -270,6 +278,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDirectoryUsers(dirRes.data || []);
       setCandidatures(candRes.data || []);
       if (evtRes.data) setEvents(evtRes.data);
+      setRegisteredEventIds(registeredRes.data || []);
     } catch {
       // Ignore if offline or unauthenticated
     }
@@ -362,7 +371,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const createTask = async (taskData: Omit<Task, 'id' | 'createdAt'>) => {
+  const createTask = async (taskData: Omit<Task, 'id' | 'createdAt'>): Promise<boolean> => {
     try {
       const res = await apiRequest<{ data: Task }>('/tasks', {
         method: 'POST',
@@ -373,12 +382,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         prev.map(p => (p.id === taskData.projectId ? { ...p, tasksCount: p.tasksCount + 1 } : p))
       );
       showToast('Tâche ajoutée au sprint', 'success');
+      return true;
     } catch (err: any) {
       showToast(err.message || 'Erreur création tâche', 'warning');
+      return false;
     }
   };
 
-  const createProject = async (projData: Omit<Project, 'id' | 'membersCount' | 'progress' | 'tasksCount' | 'completedTasks'>) => {
+  const createProject = async (projData: Omit<Project, 'id' | 'membersCount' | 'progress' | 'tasksCount' | 'completedTasks'>): Promise<boolean> => {
     try {
       const res = await apiRequest<{ data: Project }>('/projects', {
         method: 'POST',
@@ -387,8 +398,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setProjects(prev => [res.data, ...prev]);
       setPublicProjects(prev => [res.data, ...prev]);
       showToast(`Projet "${projData.title}" créé`, 'success');
+      return true;
     } catch (err: any) {
-      showToast(err.message || 'Action réservée aux chefs de projet et admins', 'warning');
+      showToast(err.message || 'Action réservée à l’administration', 'warning');
+      return false;
     }
   };
 
@@ -548,6 +561,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const createEvent = async (event: Omit<EventItem, 'id' | 'registeredCount'>): Promise<boolean> => {
+    try {
+      const res = await apiRequest<{ data: EventItem }>('/admin/events', {
+        method: 'POST',
+        body: JSON.stringify(event),
+      });
+      setEvents(prev => [res.data, ...prev]);
+      setPublicEvents(prev => [res.data, ...prev]);
+      showToast(`Événement "${event.title}" créé`, 'success');
+      return true;
+    } catch (err: any) {
+      showToast(err.message || 'Erreur lors de la création de l’événement', 'warning');
+      return false;
+    }
+  };
+
+  const decideProjectApplication = async (
+    applicationId: string,
+    status: 'accepted' | 'rejected'
+  ) => {
+    try {
+      await apiRequest(`/admin/project-applications/${applicationId}/decision`, {
+        method: 'PUT',
+        body: JSON.stringify({ status }),
+      });
+      setAdminProjectApplications(prev => prev.filter(application => application.id !== applicationId));
+      await refreshAuthenticatedData();
+      await refreshAdminData();
+      showToast(status === 'accepted' ? 'Membre ajouté au projet' : 'Candidature refusée', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Impossible de traiter cette candidature', 'warning');
+    }
+  };
+
   // =========================================================================
   // STRICT ADMIN HANDLERS
   // =========================================================================
@@ -641,6 +688,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         candidatures,
         registeredEventIds,
         adminInscriptions,
+        adminProjectApplications,
         adminUsers,
         adminStats,
         selectedProject,
@@ -662,6 +710,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addForumReply,
         upvoteForumPost,
         registerEvent,
+        createEvent,
+        decideProjectApplication,
         fetchAdminUsers,
         updateUserRole,
         updateUserStatus,

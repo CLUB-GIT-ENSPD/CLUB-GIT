@@ -1,29 +1,17 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Pole, ProjectStatus } from '../../types';
-import { Github, ExternalLink, ArrowRight, Plus, X, Send, Check } from 'lucide-react';
+import { Github, ExternalLink, ArrowRight, Send, Check } from 'lucide-react';
 
 export const ProjectsShowcase: React.FC = () => {
   const {
     projects,
     candidatures,
     setSelectedProject,
-    createProject,
     applyToProject,
     currentUser,
   } = useApp();
 
   const [selectedPole, setSelectedPole] = useState<string>('Tous');
-  const [isCreateOpen, setIsCreateOpen] = useState(false);
-
-  const [newProj, setNewProj] = useState({
-    title: '',
-    shortDesc: '',
-    fullDesc: '',
-    pole: 'Dev & Cloud' as Pole,
-    status: 'En R&D' as ProjectStatus,
-    tags: 'TypeScript, React',
-  });
 
   if (!currentUser) return null;
 
@@ -40,34 +28,7 @@ export const ProjectsShowcase: React.FC = () => {
     ? projects
     : projects.filter(p => p.pole === selectedPole);
 
-  const canCreateProject = currentUser.role === 'chef_projet' || currentUser.role === 'admin';
   const canApply = currentUser.role === 'membre' || currentUser.role === 'chef_projet';
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProj.title || !newProj.shortDesc) return;
-    await createProject({
-      title: newProj.title,
-      shortDesc: newProj.shortDesc,
-      fullDesc: newProj.fullDesc || newProj.shortDesc,
-      pole: newProj.pole,
-      status: newProj.status,
-      leadId: currentUser.id,
-      leadName: currentUser.name,
-      image: '/src/assets/images/hero_enspd_tech_hub_1794513911161.jpg',
-      tags: newProj.tags.split(',').map(t => t.trim()).filter(Boolean),
-      featured: false,
-    });
-    setIsCreateOpen(false);
-    setNewProj({
-      title: '',
-      shortDesc: '',
-      fullDesc: '',
-      pole: 'Dev & Cloud',
-      status: 'En R&D',
-      tags: 'TypeScript, React',
-    });
-  };
 
   return (
     <div className="space-y-5">
@@ -78,19 +39,10 @@ export const ProjectsShowcase: React.FC = () => {
             Projets du Club
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {filteredProjects.length} projet{filteredProjects.length > 1 ? 's' : ''} · Consultez le cahier des charges ou postulez pour rejoindre une équipe.
+            {filteredProjects.length} projet{filteredProjects.length > 1 ? 's' : ''} · Consultez les fiches et demandez à rejoindre une équipe.
           </p>
         </div>
 
-        {canCreateProject && (
-          <button
-            onClick={() => setIsCreateOpen(true)}
-            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 transition-opacity shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Nouveau projet</span>
-          </button>
-        )}
       </div>
 
       {/* Filter Controls */}
@@ -114,9 +66,19 @@ export const ProjectsShowcase: React.FC = () => {
       </div>
 
       {/* Projects Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+      {filteredProjects.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center text-sm text-slate-500">
+          Rien pour le moment.
+        </div>
+      ) : <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
         {filteredProjects.map(project => {
-          const hasApplied = candidatures.some(c => c.projectId === project.id);
+          const application = candidatures.find(c => c.projectId === project.id);
+          const hasApplied = Boolean(application);
+          const applicationLabel = application?.status === 'accepted'
+            ? 'Membre du projet'
+            : application?.status === 'rejected'
+            ? 'Candidature refusée'
+            : 'En attente';
 
           return (
             <article
@@ -196,7 +158,7 @@ export const ProjectsShowcase: React.FC = () => {
                           }`}
                         >
                           {hasApplied ? <Check className="w-3 h-3" /> : <Send className="w-3 h-3" />}
-                          <span>{hasApplied ? 'Candidature envoyée' : 'Candidater'}</span>
+                          <span>{hasApplied ? applicationLabel : 'Candidater'}</span>
                         </button>
                       )}
 
@@ -229,117 +191,7 @@ export const ProjectsShowcase: React.FC = () => {
             </article>
           );
         })}
-      </div>
-
-      {/* Create Project Modal */}
-      {isCreateOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4"
-          onClick={() => setIsCreateOpen(false)}
-        >
-          <div
-            className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-10 h-1 bg-slate-200 dark:bg-slate-700 rounded-full mx-auto mb-4 sm:hidden" />
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Nouveau Projet Club GIT
-              </h3>
-              <button onClick={() => setIsCreateOpen(false)} className="text-slate-400 hover:text-slate-700">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreate} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Nom du projet *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newProj.title}
-                  onChange={e => setNewProj({ ...newProj, title: e.target.value })}
-                  placeholder="ex: Station Météo Campus ENSPD"
-                  className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Pôle</label>
-                  <select
-                    value={newProj.pole}
-                    onChange={e => setNewProj({ ...newProj, pole: e.target.value as Pole })}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                  >
-                    <option value="Dev & Cloud">Dev & Cloud</option>
-                    <option value="IA & Data Science">IA & Data Science</option>
-                    <option value="Réseaux & Télécoms">Réseaux & Télécoms</option>
-                    <option value="Systèmes Embarqués">Systèmes Embarqués</option>
-                    <option value="Cybersécurité">Cybersécurité</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Statut</label>
-                  <select
-                    value={newProj.status}
-                    onChange={e => setNewProj({ ...newProj, status: e.target.value as ProjectStatus })}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                  >
-                    <option value="En R&D">En R&D</option>
-                    <option value="Prototype">Prototype</option>
-                    <option value="En production">En production</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Résumé court *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newProj.shortDesc}
-                  onChange={e => setNewProj({ ...newProj, shortDesc: e.target.value })}
-                  placeholder="Objectif technique en une phrase"
-                  className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Technologies (séparées par des virgules)
-                </label>
-                <input
-                  type="text"
-                  value={newProj.tags}
-                  onChange={e => setNewProj({ ...newProj, tags: e.target.value })}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white font-mono"
-                />
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsCreateOpen(false)}
-                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  className="min-h-[40px] px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-500"
-                >
-                  Créer le projet
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      </div>}
     </div>
   );
 };

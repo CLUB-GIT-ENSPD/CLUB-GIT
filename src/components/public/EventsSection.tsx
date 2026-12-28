@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Calendar, MapPin, Users, Clock, Check } from 'lucide-react';
 
 export const EventsSection: React.FC = () => {
-  const { events, registeredEventIds, registerEvent } = useApp();
+  const { events, projects, registeredEventIds, registerEvent } = useApp();
 
   return (
     <div className="space-y-5">
@@ -17,6 +17,11 @@ export const EventsSection: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {events.length === 0 ? (
+          <div className="lg:col-span-2 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center text-sm text-slate-500">
+            Rien pour le moment.
+          </div>
+        ) : null}
         {events.map(event => {
           const isRegistered = registeredEventIds.includes(event.id);
           const isFull = event.registeredCount >= event.capacity;
@@ -60,6 +65,12 @@ export const EventsSection: React.FC = () => {
                   </p>
 
                   <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800 pt-3">
+                    {event.projectId && (
+                      <div className="flex items-center gap-2">
+                        <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>Projet : {projects.find(project => project.id === event.projectId)?.title || 'Projet associé'}</span>
+                      </div>
+                    )}
                     <div className="flex items-center gap-2">
                       <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       <span>{event.location}</span>

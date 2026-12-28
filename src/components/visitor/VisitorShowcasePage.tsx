@@ -60,7 +60,11 @@ export const VisitorShowcasePage: React.FC = () => {
       </div>
 
       {/* Read-only Projects Catalog */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center text-sm text-slate-500">
+          Rien pour le moment.
+        </div>
+      ) : <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map(project => (
           <article
             key={project.id}
@@ -127,7 +131,7 @@ export const VisitorShowcasePage: React.FC = () => {
             </div>
           </article>
         ))}
-      </div>
+      </div>}
 
       {/* Public Top Members Leaderboard */}
       <section className="space-y-3 pt-2">

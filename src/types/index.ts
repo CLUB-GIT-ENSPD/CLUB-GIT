@@ -11,6 +11,7 @@ export interface User {
   role: Role;
   status?: UserStatus;
   pole: Pole;
+  filiere?: string;
   matricule: string;
   level: string;
   points: number;
@@ -131,6 +132,7 @@ export interface ForumReply {
 
 export interface EventItem {
   id: string;
+  projectId?: string;
   title: string;
   type: 'Hackathon' | 'Atelier' | 'Conférence' | 'Assemblée';
   date: string;
