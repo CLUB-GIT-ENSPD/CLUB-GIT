@@ -13,9 +13,6 @@ import {
   EventItem,
   AdminStats,
 } from '../types';
-import {
-  INITIAL_USERS,
-} from '../data/mockData';
 import { apiRequest, getStoredToken, setStoredToken } from '../lib/api';
 
 export interface Candidature {
@@ -137,10 +134,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [publicProjects, setPublicProjects] = useState<Project[]>(() => {
     return [];
   });
-  const [publicTopMembers, setPublicTopMembers] = useState<User[]>(() => {
-    const cached = localStorage.getItem('club_git_pub_members');
-    return cached ? JSON.parse(cached) : INITIAL_USERS;
-  });
+  const [publicTopMembers, setPublicTopMembers] = useState<User[]>([]);
   const [publicEvents, setPublicEvents] = useState<EventItem[]>(() => {
     return [];
   });
@@ -226,7 +220,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (memRes.data) {
         setPublicTopMembers(memRes.data);
-        localStorage.setItem('club_git_pub_members', JSON.stringify(memRes.data));
       }
       if (evtRes.data) {
         setPublicEvents(evtRes.data);

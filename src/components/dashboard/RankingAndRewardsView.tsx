@@ -12,7 +12,8 @@ export const RankingAndRewardsView: React.FC = () => {
 
   if (!currentUser) return null;
 
-  const sortedUsers = [...directoryUsers]
+  const contributors = directoryUsers.filter(user => user.points > 0);
+  const sortedUsers = [...contributors]
     .filter(u =>
       u.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       u.matricule.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -120,7 +121,15 @@ export const RankingAndRewardsView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {sortedUsers.map((user, idx) => (
+                  {sortedUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-400">
+                        {contributors.length === 0
+                          ? 'Rien pour le moment.'
+                          : 'Aucun membre ne correspond à votre recherche.'}
+                      </td>
+                    </tr>
+                  ) : sortedUsers.map((user, idx) => (
                     <tr
                       key={user.id}
                       className={user.id === currentUser.id ? 'bg-indigo-50/40 dark:bg-indigo-950/20' : ''}

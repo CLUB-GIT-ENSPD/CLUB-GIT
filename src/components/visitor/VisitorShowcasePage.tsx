@@ -157,7 +157,13 @@ export const VisitorShowcasePage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {publicTopMembers.map((m, idx) => (
+                {publicTopMembers.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center text-slate-400">
+                      Rien pour le moment.
+                    </td>
+                  </tr>
+                ) : publicTopMembers.map((m, idx) => (
                   <tr key={m.id}>
                     <td className="py-3 px-4 text-center font-mono text-slate-500">
                       {idx < 3 ? (

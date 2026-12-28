@@ -648,6 +648,7 @@ function setCurrentRevision(revision: number): void {
 const DEMO_PROJECT_IDS = new Set(['proj-1', 'proj-2', 'proj-3', 'proj-4', 'proj-5']);
 const DEMO_TASK_IDS = new Set(['tsk-1', 'tsk-2', 'tsk-3', 'tsk-4', 'tsk-5', 'tsk-6']);
 const DEMO_EVENT_IDS = new Set(['evt-1', 'evt-2']);
+const BUILT_IN_USER_IDS = new Set(SEED_DATA.users.map(user => user.id));
 
 function normalizeDbState(state: Partial<DbState>): DbState {
   const normalized: DbState = {
@@ -655,6 +656,7 @@ function normalizeDbState(state: Partial<DbState>): DbState {
     ...state,
     setupInvites: Array.isArray(state.setupInvites) ? state.setupInvites : [],
   };
+  normalized.users = normalized.users.filter(user => !BUILT_IN_USER_IDS.has(user.id));
   normalized.projects = normalized.projects.filter(project => !DEMO_PROJECT_IDS.has(project.id));
   normalized.tasks = normalized.tasks.filter(task =>
     !DEMO_TASK_IDS.has(task.id) && !DEMO_PROJECT_IDS.has(task.projectId)
@@ -687,8 +689,7 @@ function loadLocalDb(): DbState {
     state = normalizeDbState(JSON.parse(raw) as Partial<DbState>);
   }
 
-  const builtInUserIds = new Set(SEED_DATA.users.map(user => user.id));
-  state.users = state.users.filter(user => !builtInUserIds.has(user.id));
+  state.users = state.users.filter(user => !BUILT_IN_USER_IDS.has(user.id));
   return state;
 }
 
@@ -1116,7 +1117,7 @@ async function createApiApp(): Promise<express.Express> {
 
   app.get('/api/public/top-members', (_req, res) => {
     const activeMembers = db.users
-      .filter(u => u.status === 'actif')
+      .filter(u => u.status === 'actif' && u.points > 0)
       .sort((a, b) => b.points - a.points)
       .slice(0, 10)
       .map(u => ({
