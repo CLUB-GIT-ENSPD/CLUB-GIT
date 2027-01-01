@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { hasPermission } from '../../lib/permissions';
 import { TaskStatus, TaskPriority } from '../../types';
 import { Plus, CheckCircle2, ArrowRight, ArrowLeft } from 'lucide-react';
 
@@ -11,7 +12,7 @@ export const KanbanBoard: React.FC = () => {
 
   if (!currentUser) return null;
 
-  const canCreateTask = currentUser.role === 'admin';
+  const canCreateTask = hasPermission(currentUser, 'manage_tasks');
 
   const columns: { id: TaskStatus; title: string; short: string }[] = [
     { id: 'todo', title: 'À faire', short: 'À faire' },

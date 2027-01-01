@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { hasPermission } from '../../lib/permissions';
 import { Plus, X } from 'lucide-react';
 
 interface InfractionsManagerProps {
@@ -10,7 +11,7 @@ export const InfractionsManager: React.FC<InfractionsManagerProps> = ({ personal
   const { infractions, directoryUsers, addInfraction, resolveInfraction, currentUser } = useApp();
 
   const isCenseurOrAdmin =
-    !personalOnly && (currentUser?.role === 'censeur' || currentUser?.role === 'admin');
+    !personalOnly && hasPermission(currentUser, 'manage_discipline');
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [targetUserId, setTargetUserId] = useState(directoryUsers[0]?.id || '');

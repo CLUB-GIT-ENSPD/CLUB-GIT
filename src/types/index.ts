@@ -1,5 +1,15 @@
 export type Role = 'membre' | 'chef_projet' | 'censeur' | 'admin';
 export type UserStatus = 'actif' | 'en_attente' | 'suspendu' | 'renvoye';
+export type Permission =
+  | 'manage_members'
+  | 'manage_projects'
+  | 'manage_tasks'
+  | 'manage_events'
+  | 'manage_attendance'
+  | 'manage_discipline'
+  | 'manage_points'
+  | 'view_statistics'
+  | 'view_directory';
 
 export type Pole = 'Dev & Cloud' | 'IA & Data Science' | 'Réseaux & Télécoms' | 'Cybersécurité' | 'Systèmes Embarqués';
 
@@ -9,6 +19,7 @@ export interface User {
   email: string;
   telephone?: string;
   role: Role;
+  permissions?: Permission[];
   status?: UserStatus;
   pole: Pole;
   filiere?: string;

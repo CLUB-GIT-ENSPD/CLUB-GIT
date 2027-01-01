@@ -55,7 +55,8 @@ L'inscription publique directe et les comptes de démonstration visibles sont
 désactivés.
 
 Les projets, tâches et événements ne sont plus préchargés avec des exemples.
-L'administrateur les crée dans « Gestion des contenus ». Une demande pour
+Le président ou les membres qui disposent des autorisations correspondantes les
+gèrent dans « Gestion des contenus ». Une demande pour
 rejoindre un projet reste en attente jusqu'à son approbation ; seuls les membres
 approuvés et le responsable du projet peuvent être choisis pour ses tâches.
 Un événement lié à un projet est réservable uniquement par ses membres approuvés
@@ -65,6 +66,19 @@ Les points débloquent les cinq niveaux existants et leurs avantages non
 monétaires. Le seuil d'assiduité de chaque niveau est conservé ; les montants
 en FCFA ont été retirés. La validation du compte attribue les 50 points de
 bienvenue.
+
+## Rôles et autorisations
+
+Les quatre rôles servent de profils initiaux : membre (aucun droit de gestion),
+chef de projet (gestion des tâches de ses propres projets), censeur (présences,
+discipline et annuaire) et président (`admin`, accès complet). Le président peut
+ajuster, pour chaque compte non-admin, les autorisations relatives aux comptes,
+projets, tâches, événements, présences, discipline, points, statistiques et
+annuaire, lors de sa création ou depuis « Utilisateurs & Rôles ». Les autorisations
+personnalisées remplacent le profil par défaut du rôle. Le rôle `admin` est
+réservé au compte président provisionné ; il ne peut pas être créé depuis le
+formulaire des membres ni limité par la checklist. Les vérifications sont faites
+par l'API en plus des restrictions d'interface.
 
 Sans `DATABASE_URL`, le mode développement existant continue d'utiliser
 `.data/club_git_db.json`. Ces données locales ne sont pas importées

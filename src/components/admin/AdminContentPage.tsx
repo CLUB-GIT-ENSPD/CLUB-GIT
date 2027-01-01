@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarPlus, Check, FolderPlus, ListTodo, XCircle } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { EventItem, Pole, ProjectStatus, TaskPriority } from '../../types';
+import { hasPermission } from '../../lib/permissions';
 
 type ContentTab = 'projects' | 'tasks' | 'events' | 'applications';
 
@@ -53,22 +54,36 @@ export const AdminContentPage: React.FC = () => {
     speaker: '',
     capacity: 30,
   });
+  const taskProjects = useMemo(
+    () => projects.filter(project => currentUser?.role === 'admin' || project.leadId === currentUser?.id),
+    [projects, currentUser]
+  );
+  const projectLeads = useMemo(
+    () => directoryUsers.filter(user => user.role === 'chef_projet' || user.role === 'admin'),
+    [directoryUsers]
+  );
 
   useEffect(() => {
     void refreshAdminData();
   }, [refreshAdminData]);
 
   useEffect(() => {
-    if (currentUser && !projectForm.leadId) {
-      setProjectForm(form => ({ ...form, leadId: currentUser.id }));
+    if (currentUser && !projectLeads.some(user => user.id === projectForm.leadId)) {
+      const defaultLead = currentUser.role === 'admin'
+        ? currentUser
+        : projectLeads[0];
+      const leadId = defaultLead?.id || '';
+      if (projectForm.leadId !== leadId) {
+        setProjectForm(form => ({ ...form, leadId }));
+      }
     }
-  }, [currentUser, projectForm.leadId]);
+  }, [currentUser, projectLeads, projectForm.leadId]);
 
   useEffect(() => {
-    if (projects.length > 0 && !projects.some(project => project.id === taskForm.projectId)) {
-      setTaskForm(form => ({ ...form, projectId: projects[0].id, assignedToId: '' }));
+    if (taskProjects.length > 0 && !taskProjects.some(project => project.id === taskForm.projectId)) {
+      setTaskForm(form => ({ ...form, projectId: taskProjects[0].id, assignedToId: '' }));
     }
-  }, [projects, taskForm.projectId]);
+  }, [taskProjects, taskForm.projectId]);
 
   const selectedProject = projects.find(project => project.id === taskForm.projectId);
   const eligibleAssignees = useMemo(() => {
@@ -157,12 +172,29 @@ export const AdminContentPage: React.FC = () => {
   };
 
   const pendingApplications = adminProjectApplications.filter(application => application.status === 'en_attente');
+  const canManageProjects = hasPermission(currentUser, 'manage_projects');
+  const canManageTasks = hasPermission(currentUser, 'manage_tasks');
+  const canManageEvents = hasPermission(currentUser, 'manage_events');
   const tabs: { id: ContentTab; label: string; count: number; icon: React.ReactNode }[] = [
-    { id: 'projects', label: 'Projets', count: projects.length, icon: <FolderPlus className="w-4 h-4" /> },
-    { id: 'tasks', label: 'Tâches', count: tasks.length, icon: <ListTodo className="w-4 h-4" /> },
-    { id: 'events', label: 'Événements', count: events.length, icon: <CalendarPlus className="w-4 h-4" /> },
-    { id: 'applications', label: 'Demandes projet', count: pendingApplications.length, icon: <Check className="w-4 h-4" /> },
+    ...(canManageProjects
+      ? [
+          { id: 'projects' as const, label: 'Projets', count: projects.length, icon: <FolderPlus className="w-4 h-4" /> },
+          { id: 'applications' as const, label: 'Demandes projet', count: pendingApplications.length, icon: <Check className="w-4 h-4" /> },
+        ]
+      : []),
+    ...(canManageTasks
+      ? [{ id: 'tasks' as const, label: 'Tâches', count: tasks.length, icon: <ListTodo className="w-4 h-4" /> }]
+      : []),
+    ...(canManageEvents
+      ? [{ id: 'events' as const, label: 'Événements', count: events.length, icon: <CalendarPlus className="w-4 h-4" /> }]
+      : []),
   ];
+
+  useEffect(() => {
+    if (!tabs.some(item => item.id === tab) && tabs[0]) {
+      setTab(tabs[0].id);
+    }
+  }, [tab, canManageProjects, canManageTasks, canManageEvents]);
 
   return (
     <div className="space-y-5">
@@ -191,7 +223,7 @@ export const AdminContentPage: React.FC = () => {
         ))}
       </nav>
 
-      {tab === 'projects' && (
+      {tab === 'projects' && canManageProjects && (
         <section className="grid grid-cols-1 xl:grid-cols-2 gap-5">
           <form onSubmit={submitProject} className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">Créer un projet</h3>
@@ -208,7 +240,7 @@ export const AdminContentPage: React.FC = () => {
             </div>
             <select className={fieldClass} required value={projectForm.leadId} onChange={event => setProjectForm({ ...projectForm, leadId: event.target.value })}>
               <option value="">Choisir un responsable</option>
-              {directoryUsers.filter(user => user.role === 'chef_projet' || user.role === 'admin').map(user => <option key={user.id} value={user.id}>{user.name} · {user.role}</option>)}
+              {projectLeads.map(user => <option key={user.id} value={user.id}>{user.name} · {user.role}</option>)}
             </select>
             <input className={fieldClass} placeholder="Technologies (séparées par des virgules)" value={projectForm.tags} onChange={event => setProjectForm({ ...projectForm, tags: event.target.value })} />
             <button disabled={!projectForm.leadId} className="min-h-[40px] px-4 rounded-lg bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50">Publier le projet</button>
@@ -228,14 +260,14 @@ export const AdminContentPage: React.FC = () => {
         </section>
       )}
 
-      {tab === 'tasks' && (
+      {tab === 'tasks' && canManageTasks && (
         <section className="grid grid-cols-1 xl:grid-cols-2 gap-5">
           <form onSubmit={submitTask} className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">Créer et attribuer une tâche</h3>
-            {projects.length === 0 ? <p className="text-xs text-slate-500">Créez un projet avant d’ajouter une tâche.</p> : (
+            {taskProjects.length === 0 ? <p className="text-xs text-slate-500">Aucun projet dont vous êtes responsable n’est disponible pour l’ajout de tâches.</p> : (
               <>
                 <select required className={fieldClass} value={taskForm.projectId} onChange={event => setTaskForm({ ...taskForm, projectId: event.target.value, assignedToId: '' })}>
-                  {projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
+                  {taskProjects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
                 </select>
                 <input required maxLength={140} className={fieldClass} placeholder="Titre de la tâche" value={taskForm.title} onChange={event => setTaskForm({ ...taskForm, title: event.target.value })} />
                 <textarea rows={2} className={fieldClass} placeholder="Description" value={taskForm.description} onChange={event => setTaskForm({ ...taskForm, description: event.target.value })} />
@@ -265,7 +297,7 @@ export const AdminContentPage: React.FC = () => {
         </section>
       )}
 
-      {tab === 'events' && (
+      {tab === 'events' && canManageEvents && (
         <section className="grid grid-cols-1 xl:grid-cols-2 gap-5">
           <form onSubmit={submitEvent} className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">Créer un événement</h3>
@@ -303,7 +335,7 @@ export const AdminContentPage: React.FC = () => {
         </section>
       )}
 
-      {tab === 'applications' && (
+      {tab === 'applications' && canManageProjects && (
         <section className="space-y-3">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">Demandes en attente ({pendingApplications.length})</h3>
           {pendingApplications.length === 0 ? <div className="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-sm text-slate-500">Rien pour le moment.</div> : pendingApplications.map(application => (

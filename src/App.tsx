@@ -22,6 +22,7 @@ import { AdminStatsPage } from './components/admin/AdminStatsPage';
 import { AdminContentPage } from './components/admin/AdminContentPage';
 import { ProjectDetailsModal } from './components/dashboard/ProjectDetailsModal';
 import { MemberCardPage } from './components/dashboard/MemberCardPage';
+import { hasAnyPermission, hasPermission } from './lib/permissions';
 
 const AppRouter: React.FC = () => {
   const { currentPath, navigate, currentUser, isAuthenticated, authLoading } = useApp();
@@ -31,8 +32,32 @@ const AppRouter: React.FC = () => {
     currentPath === '/login' ||
     currentPath === '/register' ||
     currentPath === '/setup-account';
-  const isAdminRoute = currentPath.startsWith('/admin/');
-  const isCenseurRoute = currentPath.startsWith('/censeur/');
+  const requiredPermission = currentPath === '/admin/inscriptions'
+    ? 'manage_members'
+    : currentPath === '/admin/utilisateurs'
+      ? null
+      : currentPath === '/admin/statistiques'
+        ? 'view_statistics'
+        : currentPath === '/admin/contenus'
+          ? 'manage_projects'
+          : currentPath === '/censeur/qrcodes'
+            ? 'manage_attendance'
+            : currentPath === '/censeur/infractions'
+              ? 'manage_discipline'
+              : currentPath === '/censeur/membres'
+                ? 'view_directory'
+                : null;
+  const hasRequiredPermission = currentPath === '/admin/contenus' || currentPath === '/admin/utilisateurs'
+    ? hasAnyPermission(
+        currentUser,
+        currentPath === '/admin/contenus'
+          ? ['manage_projects', 'manage_tasks', 'manage_events']
+          : ['manage_members', 'manage_points']
+      )
+    : !requiredPermission || hasPermission(currentUser, requiredPermission);
+  const isPermissionRoute = requiredPermission !== null ||
+    currentPath === '/admin/contenus' ||
+    currentPath === '/admin/utilisateurs';
 
   useEffect(() => {
     if (authLoading) return;
@@ -49,19 +74,7 @@ const AppRouter: React.FC = () => {
       return;
     }
 
-    // 3. Non-admin users trying to access /admin/* -> /dashboard
-    if (isAuthenticated && isAdminRoute && currentUser?.role !== 'admin') {
-      navigate('/dashboard');
-      return;
-    }
-
-    // 4. Non-censeur/non-admin users trying to access /censeur/* -> /dashboard
-    if (
-      isAuthenticated &&
-      isCenseurRoute &&
-      currentUser?.role !== 'censeur' &&
-      currentUser?.role !== 'admin'
-    ) {
+    if (isAuthenticated && isPermissionRoute && !hasRequiredPermission) {
       navigate('/dashboard');
     }
   }, [
@@ -69,8 +82,9 @@ const AppRouter: React.FC = () => {
     isAuthenticated,
     isPublicRoute,
     isAuthPage,
-    isAdminRoute,
-    isCenseurRoute,
+    requiredPermission,
+    hasRequiredPermission,
+    isPermissionRoute,
     currentUser,
     navigate,
   ]);
@@ -127,32 +141,36 @@ const AppRouter: React.FC = () => {
         return <MemberCardPage />;
       // Censeur & Admin
       case '/censeur/qrcodes':
-        return currentUser.role === 'censeur' || currentUser.role === 'admin' ? (
+        return hasPermission(currentUser, 'manage_attendance') ? (
           <AttendanceQrManager mode="censeur" />
         ) : (
           <HomeView />
         );
       case '/censeur/infractions':
-        return currentUser.role === 'censeur' || currentUser.role === 'admin' ? (
+        return hasPermission(currentUser, 'manage_discipline') ? (
           <InfractionsManager />
         ) : (
           <HomeView />
         );
       case '/censeur/membres':
-        return currentUser.role === 'censeur' || currentUser.role === 'admin' ? (
+        return hasPermission(currentUser, 'view_directory') ? (
           <AdminUsersManager readOnly />
         ) : (
           <HomeView />
         );
       // Strict Admin
       case '/admin/inscriptions':
-        return currentUser.role === 'admin' ? <AdminInscriptionsPage /> : <HomeView />;
+        return hasPermission(currentUser, 'manage_members') ? <AdminInscriptionsPage /> : <HomeView />;
       case '/admin/utilisateurs':
-        return currentUser.role === 'admin' ? <AdminUsersManager /> : <HomeView />;
+        return hasPermission(currentUser, 'manage_members') || hasPermission(currentUser, 'manage_points')
+          ? <AdminUsersManager />
+          : <HomeView />;
       case '/admin/statistiques':
-        return currentUser.role === 'admin' ? <AdminStatsPage /> : <HomeView />;
+        return hasPermission(currentUser, 'view_statistics') ? <AdminStatsPage /> : <HomeView />;
       case '/admin/contenus':
-        return currentUser.role === 'admin' ? <AdminContentPage /> : <HomeView />;
+        return ['manage_projects', 'manage_tasks', 'manage_events'].some(permission =>
+          hasPermission(currentUser, permission as 'manage_projects' | 'manage_tasks' | 'manage_events')
+        ) ? <AdminContentPage /> : <HomeView />;
       default:
         return <HomeView />;
     }

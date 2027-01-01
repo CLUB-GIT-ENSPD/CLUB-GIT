@@ -4,6 +4,7 @@ import { Role } from '../../types';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
 import { Avatar } from '../ui/Avatar';
+import { hasPermission } from '../../lib/permissions';
 import {
   Home,
   FolderKanban,
@@ -64,12 +65,21 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const isAdmin = role === 'admin';
   const isCenseur = role === 'censeur';
   const isCenseurOrAdmin = isCenseur || isAdmin;
+  const canManageAttendance = hasPermission(currentUser, 'manage_attendance');
+  const canManageDiscipline = hasPermission(currentUser, 'manage_discipline');
+  const canViewDirectory = hasPermission(currentUser, 'view_directory');
+  const canManageMembers = hasPermission(currentUser, 'manage_members');
+  const canManageProjects = hasPermission(currentUser, 'manage_projects');
+  const canManageTasks = hasPermission(currentUser, 'manage_tasks');
+  const canManageEvents = hasPermission(currentUser, 'manage_events');
+  const canManagePoints = hasPermission(currentUser, 'manage_points');
+  const canViewStatistics = hasPermission(currentUser, 'view_statistics');
 
   const roleLabels: Record<Role, string> = {
     membre: 'Membre',
     chef_projet: 'Chef de projet',
     censeur: 'Censeur',
-    admin: 'Administrateur',
+    admin: 'Président',
   };
 
   // 1. Espace Utilisateur Connecté
@@ -77,7 +87,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     { path: '/dashboard', label: 'Tableau de bord', shortLabel: 'Accueil', icon: <Home className="w-4 h-4" /> },
     { path: '/ma-carte', label: 'Ma carte de membre', shortLabel: 'Ma carte', icon: <CreditCard className="w-4 h-4" /> },
     { path: '/projects', label: 'Projets du club', shortLabel: 'Projets', icon: <FolderKanban className="w-4 h-4" /> },
-    ...(!isCenseur
+    ...(canManageTasks
       ? [{ path: '/mes-taches', label: 'Tâches du sprint', shortLabel: 'Tâches', icon: <CheckSquare className="w-4 h-4" /> }]
       : []),
     ...(!isCenseurOrAdmin
@@ -96,19 +106,22 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   ];
 
   // 2. Espace Censeur (Censeur & Admin uniquement)
-  const censeurNavItems: NavLinkItem[] = isCenseurOrAdmin
-    ? [
-        { path: '/censeur/qrcodes', label: 'Séances & QR Codes', shortLabel: 'QR Séance', icon: <QrCode className="w-4 h-4" /> },
-        { path: '/censeur/infractions', label: 'Registre disciplinaire', shortLabel: 'Discipline', icon: <Shield className="w-4 h-4" /> },
-        ...(isCenseur
+  const censeurNavItems: NavLinkItem[] = [
+        ...(canManageAttendance
+          ? [{ path: '/censeur/qrcodes', label: 'Séances & QR Codes', shortLabel: 'QR Séance', icon: <QrCode className="w-4 h-4" /> }]
+          : []),
+        ...(canManageDiscipline
+          ? [{ path: '/censeur/infractions', label: 'Registre disciplinaire', shortLabel: 'Discipline', icon: <Shield className="w-4 h-4" /> }]
+          : []),
+        ...(canViewDirectory
           ? [{ path: '/censeur/membres', label: 'Annuaire membres', shortLabel: 'Annuaire', icon: <Users className="w-4 h-4" /> }]
           : []),
-      ]
-    : [];
+      ];
 
   // 3. Espace Administration (Admin strict uniquement)
-  const adminNavItems: NavLinkItem[] = isAdmin
-    ? [
+  const adminNavItems: NavLinkItem[] = [
+      ...(canManageMembers
+        ? [
         {
           path: '/admin/inscriptions',
           label: 'Candidatures',
@@ -117,10 +130,17 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           badge: adminInscriptions.length > 0 ? adminInscriptions.length : undefined,
         },
         { path: '/admin/utilisateurs', label: 'Utilisateurs & Rôles', shortLabel: 'Utilisateurs', icon: <Users className="w-4 h-4" /> },
-        { path: '/admin/contenus', label: 'Projets, tâches & événements', shortLabel: 'Contenus', icon: <FolderPlus className="w-4 h-4" /> },
-        { path: '/admin/statistiques', label: 'Statistiques', shortLabel: 'Stats', icon: <BarChart3 className="w-4 h-4" /> },
-      ]
-    : [];
+        ]
+        : canManagePoints
+          ? [{ path: '/admin/utilisateurs', label: 'Gestion des points', shortLabel: 'Points', icon: <Users className="w-4 h-4" /> }]
+          : []),
+      ...((canManageProjects || canManageTasks || canManageEvents)
+        ? [{ path: '/admin/contenus', label: 'Projets, tâches & événements', shortLabel: 'Contenus', icon: <FolderPlus className="w-4 h-4" /> }]
+        : []),
+      ...(canViewStatistics
+        ? [{ path: '/admin/statistiques', label: 'Statistiques', shortLabel: 'Stats', icon: <BarChart3 className="w-4 h-4" /> }]
+        : []),
+    ];
 
   const allPermittedItems = [...memberNavItems, ...censeurNavItems, ...adminNavItems];
 

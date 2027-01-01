@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Role, UserStatus } from '../../types';
+import { Permission, Role, UserStatus } from '../../types';
 import { Avatar } from '../ui/Avatar';
 import { apiRequest } from '../../lib/api';
 import { Copy, Link2, Trash2 } from 'lucide-react';
+import { PermissionChecklist } from '../admin/PermissionChecklist';
 
 interface AdminUsersManagerProps {
   readOnly?: boolean;
@@ -16,6 +17,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
     directoryUsers,
     fetchAdminUsers,
     updateUserRole,
+    updateUserPermissions,
     updateUserStatus,
     adjustUserPoints,
     deleteUser,
@@ -23,18 +25,24 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
   } = useApp();
 
   const isAdmin = !readOnly && currentUser?.role === 'admin';
+  const canManageMembers = isAdmin || Boolean(currentUser?.permissions?.includes('manage_members'));
+  const canManagePoints = isAdmin || Boolean(currentUser?.permissions?.includes('manage_points'));
   const [filterPole, setFilterPole] = useState<string>('Tous');
   const [filterRole, setFilterRole] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<string>('');
   const [setupLinks, setSetupLinks] = useState<Record<string, string>>({});
+  const [editingPermissionsFor, setEditingPermissionsFor] = useState<string | null>(null);
+  const [permissionDraft, setPermissionDraft] = useState<Permission[]>([]);
 
   useEffect(() => {
-    if (isAdmin) {
+    if (canManageMembers || canManagePoints) {
       fetchAdminUsers(filterRole, filterStatus);
     }
-  }, [isAdmin, filterRole, filterStatus, fetchAdminUsers]);
+  }, [canManageMembers, canManagePoints, filterRole, filterStatus, fetchAdminUsers]);
 
-  const sourceUsers = isAdmin ? adminUsers : directoryUsers;
+  const sourceUsers = canManageMembers || canManagePoints ? adminUsers : directoryUsers;
+  const tableColumnCount =
+    5 + Number(canManageMembers) + Number(canManageMembers || canManagePoints);
   const poles = ['Tous', 'Dev & Cloud', 'IA & Data Science', 'Réseaux & Télécoms', 'Systèmes Embarqués', 'Cybersécurité'];
 
   const filtered = filterPole === 'Tous'
@@ -66,11 +74,18 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
     }
   };
 
+  const savePermissions = async (userId: string) => {
+    const updated = await updateUserPermissions(userId, permissionDraft);
+    if (updated) {
+      setEditingPermissionsFor(null);
+    }
+  };
+
   const roleLabels: Record<Role, string> = {
     membre: 'Membre',
     chef_projet: 'Chef de projet',
     censeur: 'Censeur',
-    admin: 'Admin',
+    admin: 'Président',
   };
 
   const statusLabels: Record<UserStatus, string> = {
@@ -85,16 +100,16 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
-            {isAdmin ? `Gestion des utilisateurs (${filtered.length})` : `Annuaire des membres (${filtered.length})`}
+            {canManageMembers || canManagePoints ? `Gestion des utilisateurs (${filtered.length})` : `Annuaire des membres (${filtered.length})`}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {isAdmin
+            {canManageMembers || canManagePoints
               ? 'Attribution des rôles, gestion des statuts et ajustement des points XP.'
               : 'Liste en lecture seule des membres actifs du club par pôle.'}
           </p>
         </div>
 
-        {isAdmin && (
+        {(canManageMembers || canManagePoints) && (
           <div className="flex items-center gap-2">
             <select
               aria-label="Filtrer par rôle"
@@ -106,7 +121,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
               <option value="membre">Membre</option>
               <option value="chef_projet">Chef de projet</option>
               <option value="censeur">Censeur</option>
-              <option value="admin">Admin</option>
+              {isAdmin && <option value="admin">Président</option>}
             </select>
 
             <select
@@ -150,10 +165,10 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
                 <th className="py-3 px-4">Membre</th>
                 <th className="py-3 px-4 hidden sm:table-cell">Pôle</th>
                 <th className="py-3 px-4">Rôle</th>
-                {isAdmin && <th className="py-3 px-4">Statut</th>}
+                {canManageMembers && <th className="py-3 px-4">Statut</th>}
                 <th className="py-3 px-4 text-center hidden md:table-cell">Assiduité</th>
                 <th className="py-3 px-4 text-right">Points</th>
-                {isAdmin && <th className="py-3 px-4 text-right">Actions</th>}
+                {(canManageMembers || canManagePoints) && <th className="py-3 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -179,7 +194,11 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
 
                   <td className="py-3 px-4">
                     {isAdmin ? (
-                      <select
+                      user.id === currentUser?.id ? (
+                        <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                          {roleLabels[user.role]}
+                        </span>
+                      ) : <select
                         aria-label={`Rôle de ${user.name}`}
                         value={user.role}
                         onChange={(e) => updateUserRole(user.id, e.target.value as Role)}
@@ -188,7 +207,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
                         <option value="membre">Membre</option>
                         <option value="chef_projet">Chef de projet</option>
                         <option value="censeur">Censeur</option>
-                        <option value="admin">Admin</option>
+                        {user.role === 'admin' && <option value="admin">Président</option>}
                       </select>
                     ) : (
                       <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
@@ -197,7 +216,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
                     )}
                   </td>
 
-                  {isAdmin && (
+                  {canManageMembers && (
                     <td className="py-3 px-4">
                       <select
                         aria-label={`Statut de ${user.name}`}
@@ -220,21 +239,32 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
                     {user.points} pts
                   </td>
 
-                  {isAdmin && (
+                  {(canManageMembers || canManagePoints) && (
                     <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
-                      <button
+                      {canManagePoints && <button
                         onClick={() => adjustUserPoints(user.id, 50)}
                         className="min-h-[32px] px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 rounded hover:bg-emerald-100"
                       >
                         +50
-                      </button>
-                      <button
+                      </button>}
+                      {canManagePoints && <button
                         onClick={() => adjustUserPoints(user.id, -20)}
                         className="min-h-[32px] px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 rounded hover:bg-amber-100"
                       >
                         -20
-                      </button>
-                      {user.id !== currentUser?.id && (
+                      </button>}
+                      {isAdmin && user.role !== 'admin' && (
+                        <button
+                          onClick={() => {
+                            setEditingPermissionsFor(editingPermissionsFor === user.id ? null : user.id);
+                            setPermissionDraft(user.permissions || []);
+                          }}
+                          className="min-h-[32px] px-2 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 rounded hover:bg-indigo-100"
+                        >
+                          Autorisations
+                        </button>
+                      )}
+                      {canManageMembers && user.id !== currentUser?.id && (
                         <button
                           onClick={() => deleteUser(user.id)}
                           aria-label={`Supprimer ${user.name}`}
@@ -243,7 +273,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
-                      {user.status === 'en_attente' && user.hasPassword === false && (
+                      {canManageMembers && user.status === 'en_attente' && user.hasPassword === false && (
                         <div className="mt-2 flex flex-col items-end gap-1">
                           <button
                             onClick={() => void regenerateSetupLink(user.id)}
@@ -275,9 +305,36 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
                   )}
                 </tr>
               ))}
+              {filtered.map(user => editingPermissionsFor === user.id && (
+                <tr key={`${user.id}-permissions`}>
+                  <td colSpan={tableColumnCount} className="bg-slate-50/70 dark:bg-slate-950/40 p-4">
+                    <div className="space-y-4">
+                      <PermissionChecklist
+                        role={user.role}
+                        permissions={permissionDraft}
+                        onChange={setPermissionDraft}
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          onClick={() => setEditingPermissionsFor(null)}
+                          className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          onClick={() => void savePermissions(user.id)}
+                          className="min-h-[36px] px-3 rounded-lg bg-indigo-600 text-white text-xs font-semibold"
+                        >
+                          Enregistrer les autorisations
+                        </button>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              ))}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={isAdmin ? 7 : 5} className="py-8 text-center text-slate-400">
+                  <td colSpan={tableColumnCount} className="py-8 text-center text-slate-400">
                     Aucun utilisateur trouvé pour ce filtre.
                   </td>
                 </tr>

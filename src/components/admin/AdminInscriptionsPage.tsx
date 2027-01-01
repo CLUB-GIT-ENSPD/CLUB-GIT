@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Pole } from '../../types';
+import { Permission, Pole, Role } from '../../types';
 import { apiRequest } from '../../lib/api';
+import { ROLE_DEFAULT_PERMISSIONS } from '../../lib/permissions';
 import { Avatar } from '../ui/Avatar';
 import { AlertCircle, Check, Copy, Link2, UserPlus } from 'lucide-react';
+import { PermissionChecklist } from './PermissionChecklist';
 
 const POLES: Pole[] = [
   'Dev & Cloud',
@@ -37,6 +39,8 @@ interface MemberForm {
   level: string;
   filiere: string;
   pole: Pole;
+  role: Role;
+  permissions: Permission[];
 }
 
 const EMPTY_FORM: MemberForm = {
@@ -47,10 +51,12 @@ const EMPTY_FORM: MemberForm = {
   level: 'GIT 1',
   filiere: 'Informatique',
   pole: 'Dev & Cloud',
+  role: 'membre',
+  permissions: [],
 };
 
 export const AdminInscriptionsPage: React.FC = () => {
-  const { adminInscriptions, refreshAdminData } = useApp();
+  const { currentUser, adminInscriptions, refreshAdminData } = useApp();
   const [creatingFor, setCreatingFor] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [form, setForm] = useState<MemberForm>(EMPTY_FORM);
@@ -184,6 +190,52 @@ export const AdminInscriptionsPage: React.FC = () => {
     </div>
   );
 
+  const renderAccessFields = (
+    values: MemberForm,
+    update: React.Dispatch<React.SetStateAction<MemberForm>>
+  ) => (
+    <section className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+      <label className="block max-w-sm space-y-1">
+        <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+          Rôle de départ
+        </span>
+        {currentUser?.role === 'admin' ? (
+          <select
+            className={inputClass}
+            value={values.role}
+            onChange={event => {
+              const role = event.target.value as Role;
+              update(previous => ({
+                ...previous,
+                role,
+                permissions: role === 'admin' ? [] : [...ROLE_DEFAULT_PERMISSIONS[role]],
+              }));
+            }}
+          >
+            <option value="membre">Membre</option>
+            <option value="chef_projet">Chef de projet</option>
+            <option value="censeur">Censeur</option>
+          </select>
+        ) : (
+          <span className="block rounded-lg bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-700 dark:text-slate-300">
+            Membre
+          </span>
+        )}
+      </label>
+      {currentUser?.role === 'admin' ? (
+        <PermissionChecklist
+          role={values.role}
+          permissions={values.permissions}
+          onChange={permissions => update(previous => ({ ...previous, permissions }))}
+        />
+      ) : (
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          Seul le président peut attribuer des rôles ou autorisations personnalisés.
+        </p>
+      )}
+    </section>
+  );
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -252,6 +304,7 @@ export const AdminInscriptionsPage: React.FC = () => {
             <p className="text-xs text-slate-500 mt-1">Le compte reste en attente jusqu’à la configuration du mot de passe.</p>
           </div>
           {renderProfileFields(manualForm, setManualForm, true)}
+          {renderAccessFields(manualForm, setManualForm)}
           <button
             type="submit"
             disabled={busy}
@@ -320,6 +373,7 @@ export const AdminInscriptionsPage: React.FC = () => {
                           false,
                           !applicant.track
                         )}
+                        {renderAccessFields(form, setForm)}
                       </div>
                     )}
                     <div className="flex flex-wrap justify-end gap-2">

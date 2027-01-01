@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   User,
   Role,
@@ -12,8 +12,10 @@ import {
   ForumPost,
   EventItem,
   AdminStats,
+  Permission,
 } from '../types';
 import { apiRequest, getStoredToken, setStoredToken } from '../lib/api';
+import { hasPermission } from '../lib/permissions';
 
 export interface Candidature {
   id: string;
@@ -87,7 +89,7 @@ interface AppContextType {
   showToast: (message: string, type?: 'info' | 'success' | 'warning') => void;
   // Authenticated Actions
   refreshAuthenticatedData: () => Promise<void>;
-  refreshAdminData: () => Promise<void>;
+  refreshAdminData: (user?: User | null) => Promise<void>;
   updateTaskStatus: (taskId: string, newStatus: TaskStatus) => Promise<void>;
   createTask: (task: Omit<Task, 'id' | 'createdAt'>) => Promise<boolean>;
   createProject: (project: Omit<Project, 'id' | 'membersCount' | 'progress' | 'tasksCount' | 'completedTasks'>) => Promise<boolean>;
@@ -106,6 +108,7 @@ interface AppContextType {
   // Admin Actions
   fetchAdminUsers: (role?: string, statut?: string) => Promise<void>;
   updateUserRole: (userId: string, newRole: Role) => Promise<void>;
+  updateUserPermissions: (userId: string, permissions: Permission[]) => Promise<boolean>;
   updateUserStatus: (userId: string, newStatus: UserStatus) => Promise<void>;
   adjustUserPoints: (userId: string, delta: number) => Promise<void>;
   deleteUser: (userId: string) => Promise<void>;
@@ -127,6 +130,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const currentUserRef = useRef<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(() => Boolean(getStoredToken()));
   const [toast, setToast] = useState<ToastState | null>(null);
 
@@ -169,6 +173,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setToast(prev => (prev?.id === id ? null : prev));
     }, 3400);
   }, []);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
 
   const navigate = useCallback((path: string) => {
     const normalized = path.startsWith('/') ? path : `/${path}`;
@@ -231,18 +239,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  const refreshAdminData = useCallback(async () => {
+  const refreshAdminData = useCallback(async (user?: User | null) => {
+    const targetUser = user ?? currentUserRef.current;
+    if (!targetUser) return;
     try {
       const [inscr, projectAppsRes, usersRes, statsRes] = await Promise.all([
-        apiRequest<{ data: AdminApplication[] }>('/admin/inscriptions'),
-        apiRequest<{ data: AdminProjectApplication[] }>('/admin/project-applications'),
-        apiRequest<User[]>('/admin/users'),
-        apiRequest<AdminStats>('/admin/stats'),
+        hasPermission(targetUser, 'manage_members')
+          ? apiRequest<{ data: AdminApplication[] }>('/admin/inscriptions')
+          : Promise.resolve(null),
+        hasPermission(targetUser, 'manage_projects')
+          ? apiRequest<{ data: AdminProjectApplication[] }>('/admin/project-applications')
+          : Promise.resolve(null),
+        hasPermission(targetUser, 'manage_members') || hasPermission(targetUser, 'manage_points')
+          ? apiRequest<User[]>('/admin/users')
+          : Promise.resolve(null),
+        hasPermission(targetUser, 'view_statistics')
+          ? apiRequest<AdminStats>('/admin/stats')
+          : Promise.resolve(null),
       ]);
-      setAdminInscriptions(Array.isArray(inscr.data) ? inscr.data : []);
-      setAdminProjectApplications(Array.isArray(projectAppsRes.data) ? projectAppsRes.data : []);
-      setAdminUsers(Array.isArray(usersRes) ? usersRes : []);
-      setAdminStats(statsRes || null);
+      if (inscr) setAdminInscriptions(Array.isArray(inscr.data) ? inscr.data : []);
+      else setAdminInscriptions([]);
+      if (projectAppsRes) setAdminProjectApplications(Array.isArray(projectAppsRes.data) ? projectAppsRes.data : []);
+      else setAdminProjectApplications([]);
+      if (usersRes) setAdminUsers(Array.isArray(usersRes) ? usersRes : []);
+      else setAdminUsers([]);
+      if (statsRes) setAdminStats(statsRes || null);
+      else setAdminStats(null);
     } catch (err: any) {
       showToast(err.message || 'Erreur de chargement des données administratives', 'warning');
     }
@@ -290,9 +312,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const res = await apiRequest<{ user: User }>('/me');
         setCurrentUser(res.user);
         await refreshAuthenticatedData();
-        if (res.user.role === 'admin') {
-          await refreshAdminData();
-        }
+        await refreshAdminData(res.user);
       } catch {
         setStoredToken(null);
         setCurrentUser(null);
@@ -311,9 +331,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStoredToken(res.token);
     setCurrentUser(res.user);
     await refreshAuthenticatedData();
-    if (res.user.role === 'admin') {
-      await refreshAdminData();
-    }
+    await refreshAdminData(res.user);
     showToast(`Connecté en tant que ${res.user.name}`, 'success');
     navigate('/dashboard');
     return res.user;
@@ -336,6 +354,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDirectoryUsers([]);
     setCandidatures([]);
     setAdminInscriptions([]);
+    setAdminProjectApplications([]);
     setAdminUsers([]);
     setAdminStats(null);
     showToast('Session fermée', 'info');
@@ -617,6 +636,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateUserPermissions = async (userId: string, permissions: Permission[]): Promise<boolean> => {
+    try {
+      const res = await apiRequest<{ user: User }>(`/admin/users/${userId}/permissions`, {
+        method: 'PUT',
+        body: JSON.stringify({ permissions }),
+      });
+      setAdminUsers(prev => prev.map(user => user.id === userId ? res.user : user));
+      showToast('Autorisations mises à jour', 'success');
+      return true;
+    } catch (err: any) {
+      showToast(err.message || 'Erreur de modification des autorisations', 'warning');
+      return false;
+    }
+  };
+
   const updateUserStatus = async (userId: string, newStatus: UserStatus) => {
     try {
       const res = await apiRequest<{ user: User }>(`/admin/users/${userId}/status`, {
@@ -707,6 +741,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         decideProjectApplication,
         fetchAdminUsers,
         updateUserRole,
+        updateUserPermissions,
         updateUserStatus,
         adjustUserPoints,
         deleteUser,

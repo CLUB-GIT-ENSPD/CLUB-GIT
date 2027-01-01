@@ -7,6 +7,12 @@ import { Pool } from 'pg';
 import { config as loadEnv } from 'dotenv';
 import { fileURLToPath } from 'url';
 import { hashPassword, verifyPassword } from './server/passwords.ts';
+import {
+  getEffectivePermissions,
+  isPermission,
+  ROLE_DEFAULT_PERMISSIONS,
+} from './src/lib/permissions.ts';
+import type { Permission } from './src/types/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +29,7 @@ interface DbUser {
   passwordHash: string;
   telephone?: string;
   role: Role;
+  permissions?: Permission[];
   status: UserStatus;
   pole: string;
   filiere?: string;
@@ -973,11 +980,15 @@ function createMemberAccount(input: {
   level: string;
   pole: string;
   filiere: string;
+  role?: Role;
+  permissions?: Permission[];
   sourceSubmissionId?: string;
 }, createdBy: string): { user: DbUser; setupUrl: string } {
   const name = input.name.trim();
   const email = normalizeEmail(input.email);
   const matricule = input.matricule.trim().toUpperCase();
+  const role = input.role || 'membre';
+  const validRoles: Role[] = ['membre', 'chef_projet', 'censeur', 'admin'];
   if (
     !name ||
     name.length > 120 ||
@@ -990,6 +1001,9 @@ function createMemberAccount(input: {
     input.level.trim().length > 40 ||
     !input.filiere.trim() ||
     input.filiere.trim().length > 80 ||
+    !validRoles.includes(role) ||
+    (input.permissions !== undefined &&
+      (!Array.isArray(input.permissions) || input.permissions.some(permission => !isPermission(permission)))) ||
     !isValidPole(input.pole)
   ) {
     throw Object.assign(new Error('Informations de membre invalides.'), { status: 400 });
@@ -1013,7 +1027,10 @@ function createMemberAccount(input: {
     email,
     passwordHash: '',
     telephone: input.telephone?.trim().slice(0, 40) || '',
-    role: 'membre',
+    role,
+    ...(role !== 'admin'
+      ? { permissions: [...new Set(input.permissions ?? ROLE_DEFAULT_PERMISSIONS[role])] }
+      : {}),
     status: 'en_attente',
     pole: input.pole,
     filiere: input.filiere.trim(),
@@ -1045,13 +1062,18 @@ function activeAdminCount(): number {
   return db.users.filter(user => user.role === 'admin' && user.status === 'actif').length;
 }
 
-function sanitizeUser(u: DbUser, includeFiliere = true) {
-  const { passwordHash, sourceSubmissionId, ...rest } = u;
+function sanitizeUser(u: DbUser, includeFiliere = true, includePermissions = true) {
+  const { passwordHash, sourceSubmissionId, permissions: _permissions, ...rest } = u;
   const filiere = includeFiliere
     ? u.filiere?.trim() ||
       (/^télécoms?\b/i.test(u.level) ? 'Télécoms' : /^git\b/i.test(u.level) ? 'Informatique' : undefined)
     : undefined;
-  return { ...rest, filiere, avatar: '' };
+  return {
+    ...rest,
+    filiere,
+    ...(includePermissions ? { permissions: getEffectivePermissions(u) } : {}),
+    avatar: '',
+  };
 }
 
 interface AuthRequest extends Request {
@@ -1085,6 +1107,20 @@ function requireRoles(...roles: Role[]) {
   return (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!req.user || !roles.includes(req.user.role)) {
       res.status(403).json({ message: 'Accès refusé pour votre rôle.' });
+      return;
+    }
+
+    next();
+  };
+}
+
+function requirePermission(...permissions: Permission[]) {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    if (
+      !req.user ||
+      !permissions.some(permission => getEffectivePermissions(req.user!).includes(permission))
+    ) {
+      res.status(403).json({ message: 'Vous ne disposez pas des autorisations nécessaires.' });
       return;
     }
     next();
@@ -1229,7 +1265,7 @@ async function createApiApp(): Promise<express.Express> {
     res.json({ data: db.projects });
   });
 
-  app.post('/api/projects', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
+  app.post('/api/projects', requireAuth, requirePermission('manage_projects'), asyncRoute(async (req: AuthRequest, res) => {
     const { title, shortDesc, fullDesc, pole, status, tags, leadId } = req.body || {};
     const lead = db.users.find(user =>
       user.id === leadId &&
@@ -1315,12 +1351,19 @@ async function createApiApp(): Promise<express.Express> {
         .filter(application => application.userId === req.user!.id && application.status === 'accepted')
         .map(application => application.projectId),
     ]);
-    res.json({ data: db.tasks.filter(task => visibleProjectIds.has(task.projectId)) });
+    const visibleTasks = db.tasks.filter(task =>
+      visibleProjectIds.has(task.projectId) || task.assignedToId === req.user!.id
+    );
+    res.json({ data: visibleTasks });
   });
 
-  app.post('/api/tasks', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
+  app.post('/api/tasks', requireAuth, requirePermission('manage_tasks'), asyncRoute(async (req: AuthRequest, res) => {
     const { projectId, title, description, assignedToId, priority, points, dueDate } = req.body || {};
     const proj = db.projects.find(project => project.id === projectId);
+    if (proj && req.user!.role !== 'admin' && proj.leadId !== req.user!.id) {
+      res.status(403).json({ message: 'Vous ne pouvez créer des tâches que pour vos projets.' });
+      return;
+    }
     const assignee = db.users.find(user =>
       user.id === assignedToId &&
       user.status === 'actif' &&
@@ -1363,11 +1406,23 @@ async function createApiApp(): Promise<express.Express> {
     res.status(201).json({ data: newTask });
   }));
 
-  app.put('/api/tasks/:id', requireAuth, asyncRoute(async (req, res) => {
+  app.put('/api/tasks/:id', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
     const { status } = req.body || {};
     const task = db.tasks.find(t => t.id === req.params.id);
     if (!task) {
       res.status(404).json({ message: 'Tâche introuvable.' });
+      return;
+    }
+    const canManageAllTasks = req.user!.role === 'admin';
+    const canUpdateTask =
+      task.assignedToId === req.user!.id ||
+      db.projects.some(project => project.id === task.projectId && project.leadId === req.user!.id);
+    if (!canManageAllTasks && !canUpdateTask) {
+      res.status(403).json({ message: 'Vous ne pouvez pas modifier cette tâche.' });
+      return;
+    }
+    if (!['todo', 'in_progress', 'review', 'done'].includes(status)) {
+      res.status(400).json({ message: 'Statut de tâche invalide.' });
       return;
     }
     const wasNotDone = task.status !== 'done';
@@ -1389,7 +1444,7 @@ async function createApiApp(): Promise<express.Express> {
     res.json({ data: db.sessions });
   });
 
-  app.post('/api/sessions', requireAuth, requireRoles('censeur', 'admin'), asyncRoute(async (req, res) => {
+  app.post('/api/sessions', requireAuth, requirePermission('manage_attendance'), asyncRoute(async (req, res) => {
     const { title, location, pointsAwarded } = req.body || {};
     const newSession = {
       id: `ses-${Date.now()}`,
@@ -1408,7 +1463,7 @@ async function createApiApp(): Promise<express.Express> {
     res.status(201).json({ data: newSession });
   }));
 
-  app.put('/api/sessions/:id/toggle', requireAuth, requireRoles('censeur', 'admin'), asyncRoute(async (req, res) => {
+  app.put('/api/sessions/:id/toggle', requireAuth, requirePermission('manage_attendance'), asyncRoute(async (req, res) => {
     const s = db.sessions.find(ses => ses.id === req.params.id);
     if (!s) {
       res.status(404).json({ message: 'Séance introuvable.' });
@@ -1420,7 +1475,7 @@ async function createApiApp(): Promise<express.Express> {
   }));
 
   app.get('/api/presences', requireAuth, (req: AuthRequest, res) => {
-    if (req.user!.role === 'censeur' || req.user!.role === 'admin') {
+    if (getEffectivePermissions(req.user!).includes('manage_attendance')) {
       res.json({ data: db.attendances });
     } else {
       res.json({ data: db.attendances.filter(a => a.userId === req.user!.id) });
@@ -1467,14 +1522,14 @@ async function createApiApp(): Promise<express.Express> {
 
   // Infractions (Censeur & Admin voient tout, Membre voit son dossier)
   app.get('/api/infractions', requireAuth, (req: AuthRequest, res) => {
-    if (req.user!.role === 'censeur' || req.user!.role === 'admin') {
+    if (getEffectivePermissions(req.user!).includes('manage_discipline')) {
       res.json({ data: db.infractions });
     } else {
       res.json({ data: db.infractions.filter(i => i.userId === req.user!.id) });
     }
   });
 
-  app.post('/api/infractions', requireAuth, requireRoles('censeur', 'admin'), asyncRoute(async (req: AuthRequest, res) => {
+  app.post('/api/infractions', requireAuth, requirePermission('manage_discipline'), asyncRoute(async (req: AuthRequest, res) => {
     const { userId, reason, penaltyPoints } = req.body || {};
     const target = db.users.find(u => u.id === userId);
     if (!target || !reason) {
@@ -1500,7 +1555,7 @@ async function createApiApp(): Promise<express.Express> {
     res.status(201).json({ data: inf });
   }));
 
-  app.put('/api/infractions/:id/resolve', requireAuth, requireRoles('censeur', 'admin'), asyncRoute(async (req, res) => {
+  app.put('/api/infractions/:id/resolve', requireAuth, requirePermission('manage_discipline'), asyncRoute(async (req, res) => {
     const inf = db.infractions.find(i => i.id === req.params.id);
     if (!inf) {
       res.status(404).json({ message: 'Infraction introuvable.' });
@@ -1597,7 +1652,7 @@ async function createApiApp(): Promise<express.Express> {
     }
     if (
       event.projectId &&
-      req.user!.role !== 'admin' &&
+      !getEffectivePermissions(req.user!).includes('manage_projects') &&
       !db.projects.some(project => project.id === event.projectId && project.leadId === req.user!.id) &&
       !db.candidatures.some(application =>
         application.projectId === event.projectId &&
@@ -1625,21 +1680,24 @@ async function createApiApp(): Promise<express.Express> {
   }));
 
   // Annuaire lecture seule pour Censeur & Membres actifs
-  app.get('/api/users/directory', requireAuth, (_req, res) => {
+  app.get('/api/users/directory', requireAuth, (req: AuthRequest, res) => {
     const active = db.users
       .filter(u => u.status === 'actif')
-      .map(user => sanitizeUser(user, false));
-    res.json({ data: active });
+      .map(user => sanitizeUser(user, false, false));
+    const data = getEffectivePermissions(req.user!).includes('view_directory')
+      ? active
+      : active.map(({ email: _email, telephone: _telephone, ...user }) => user);
+    res.json({ data });
   });
 
   // =========================================================================
   // 4. ROUTES ADMIN STRICTES (/api/admin/*)
   // =========================================================================
-  app.get('/api/admin/inscriptions', requireAuth, requireRoles('admin'), asyncRoute(async (_req, res) => {
+  app.get('/api/admin/inscriptions', requireAuth, requirePermission('manage_members'), asyncRoute(async (_req, res) => {
     res.json({ data: await listUnlinkedApplications() });
   }));
 
-  app.get('/api/admin/project-applications', requireAuth, requireRoles('admin'), (_req, res) => {
+  app.get('/api/admin/project-applications', requireAuth, requirePermission('manage_projects'), (_req, res) => {
     const applications = db.candidatures
       .map(application => ({
         ...application,
@@ -1652,7 +1710,7 @@ async function createApiApp(): Promise<express.Express> {
   app.put(
     '/api/admin/project-applications/:id/decision',
     requireAuth,
-    requireRoles('admin'),
+    requirePermission('manage_projects'),
     asyncRoute(async (req, res) => {
       const { status } = req.body || {};
       if (status !== 'accepted' && status !== 'rejected') {
@@ -1681,7 +1739,7 @@ async function createApiApp(): Promise<express.Express> {
     })
   );
 
-  app.post('/api/admin/events', requireAuth, requireRoles('admin'), asyncRoute(async (req, res) => {
+  app.post('/api/admin/events', requireAuth, requirePermission('manage_events'), asyncRoute(async (req, res) => {
     const { projectId, title, type, date, time, location, description, speaker, capacity, bannerImage } = req.body || {};
     if (
       (projectId !== undefined && (typeof projectId !== 'string' || !db.projects.some(project => project.id === projectId))) ||
@@ -1720,7 +1778,7 @@ async function createApiApp(): Promise<express.Express> {
   app.post(
     '/api/admin/inscriptions/:id/creer-compte',
     requireAuth,
-    requireRoles('admin'),
+    requirePermission('manage_members'),
     asyncRoute(async (req: AuthRequest, res) => {
       const submissionId = req.params.id;
       if (!UUID_PATTERN.test(submissionId)) {
@@ -1750,6 +1808,27 @@ async function createApiApp(): Promise<express.Express> {
           : requestedFiliere;
       const discipline = submission.track === 'telecoms' ? 'Télécoms' : 'GIT';
       const level = levelInput || (submission.level ? `${discipline} ${submission.level}` : '');
+      const requestedRole = req.body?.role;
+      const role = ['membre', 'chef_projet', 'censeur', 'admin'].find(
+        (candidate): candidate is Role => candidate === requestedRole
+      ) || 'membre';
+      const permissions = req.body?.permissions;
+      if (requestedRole !== undefined && !['membre', 'chef_projet', 'censeur', 'admin'].includes(requestedRole)) {
+        res.status(400).json({ message: 'Rôle invalide.' });
+        return;
+      }
+      if (role === 'admin') {
+        res.status(403).json({ message: 'Le rôle Administrateur est réservé au compte président déjà provisionné.' });
+        return;
+      }
+      if (
+        req.user!.role !== 'admin' &&
+        (role !== 'membre' ||
+          (Array.isArray(permissions) && permissions.some((permission: unknown) => isPermission(permission))))
+      ) {
+        res.status(403).json({ message: 'Seul le président peut attribuer un rôle privilégié ou des autorisations personnalisées.' });
+        return;
+      }
       if (
         !submission.full_name.trim() ||
         !normalizeEmail(submission.email) ||
@@ -1759,7 +1838,9 @@ async function createApiApp(): Promise<express.Express> {
         typeof pole !== 'string' ||
         !isValidPole(pole) ||
         !filiere.trim() ||
-        !level
+        !level ||
+        (permissions !== undefined &&
+          (!Array.isArray(permissions) || permissions.some((permission: unknown) => !isPermission(permission))))
       ) {
         res.status(400).json({
           message: 'La candidature doit avoir un nom et un email valides. Matricule, niveau, filière et pôle sont requis.',
@@ -1775,6 +1856,8 @@ async function createApiApp(): Promise<express.Express> {
         pole,
         filiere,
         level,
+        role,
+        permissions,
         sourceSubmissionId: submission.id,
       }, req.user!.id);
       await saveDb();
@@ -1785,7 +1868,7 @@ async function createApiApp(): Promise<express.Express> {
   app.put(
     '/api/admin/inscriptions/:id/lier-compte',
     requireAuth,
-    requireRoles('admin'),
+    requirePermission('manage_members'),
     asyncRoute(async (req, res) => {
       const submissionId = req.params.id;
       const { userId } = req.body || {};
@@ -1830,17 +1913,51 @@ async function createApiApp(): Promise<express.Express> {
     })
   );
 
-  app.get('/api/admin/users', requireAuth, requireRoles('admin'), (req, res) => {
+  app.get('/api/admin/users', requireAuth, requirePermission('manage_members', 'manage_points'), (req: AuthRequest, res) => {
     const roleFilter = req.query.role ? String(req.query.role) : '';
     const statusFilter = req.query.statut ? String(req.query.statut) : '';
     let result = db.users;
     if (roleFilter) result = result.filter(u => u.role === roleFilter);
     if (statusFilter) result = result.filter(u => u.status === statusFilter);
-    res.json(result.map(user => ({ ...sanitizeUser(user), hasPassword: Boolean(user.passwordHash) })));
+    const canManageMembers = getEffectivePermissions(req.user!).includes('manage_members');
+    res.json(result.map(user => ({
+      ...sanitizeUser(user),
+      ...(!canManageMembers ? { email: '', telephone: undefined } : {}),
+      hasPassword: canManageMembers ? Boolean(user.passwordHash) : undefined,
+    })));
   });
 
-  app.post('/api/admin/users', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
-    const { name, email, telephone, matricule, level, pole, filiere } = req.body || {};
+  app.post('/api/admin/users', requireAuth, requirePermission('manage_members'), asyncRoute(async (req: AuthRequest, res) => {
+    const {
+      name,
+      email,
+      telephone,
+      matricule,
+      level,
+      pole,
+      filiere,
+      role: requestedRole,
+      permissions,
+    } = req.body || {};
+    const role = ['membre', 'chef_projet', 'censeur', 'admin'].find(
+      (candidate): candidate is Role => candidate === requestedRole
+    ) || 'membre';
+    if (requestedRole !== undefined && !['membre', 'chef_projet', 'censeur', 'admin'].includes(requestedRole)) {
+      res.status(400).json({ message: 'Rôle invalide.' });
+      return;
+    }
+    if (role === 'admin') {
+      res.status(403).json({ message: 'Le rôle Administrateur est réservé au compte président déjà provisionné.' });
+      return;
+    }
+    if (
+      req.user!.role !== 'admin' &&
+      (role !== 'membre' ||
+        (Array.isArray(permissions) && permissions.some((permission: unknown) => isPermission(permission))))
+    ) {
+      res.status(403).json({ message: 'Seul le président peut attribuer un rôle privilégié ou des autorisations personnalisées.' });
+      return;
+    }
     if (
       typeof name !== 'string' ||
       !name.trim() ||
@@ -1857,6 +1974,8 @@ async function createApiApp(): Promise<express.Express> {
       typeof filiere !== 'string' ||
       !filiere.trim() ||
       filiere.trim().length > 80 ||
+      (permissions !== undefined &&
+        (!Array.isArray(permissions) || permissions.some((permission: unknown) => !isPermission(permission)))) ||
       !isValidPole(pole)
     ) {
       res.status(400).json({ message: 'Nom, email, matricule, niveau, filière et pôle valides sont requis.' });
@@ -1871,6 +1990,8 @@ async function createApiApp(): Promise<express.Express> {
       level,
       pole,
       filiere,
+      role,
+      permissions,
     }, req.user!.id);
     await saveDb();
     res.status(201).json({ data: { user: sanitizeUser(user), setupUrl } });
@@ -1879,7 +2000,7 @@ async function createApiApp(): Promise<express.Express> {
   app.post(
     '/api/admin/users/:id/setup-link',
     requireAuth,
-    requireRoles('admin'),
+    requirePermission('manage_members'),
     asyncRoute(async (req: AuthRequest, res) => {
       const user = db.users.find(candidate => candidate.id === req.params.id);
       if (!user) {
@@ -1897,10 +2018,17 @@ async function createApiApp(): Promise<express.Express> {
   );
 
   app.put('/api/admin/users/:id/role', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
-    const { role } = req.body || {};
+    const requestedRole = req.body?.role;
+    const role = ['membre', 'chef_projet', 'censeur', 'admin'].find(
+      (candidate): candidate is Role => candidate === requestedRole
+    );
     const user = db.users.find(u => u.id === req.params.id);
-    if (!user || !['membre', 'chef_projet', 'censeur', 'admin'].includes(role)) {
+    if (!user || !role) {
       res.status(400).json({ message: 'Utilisateur ou rôle invalide.' });
+      return;
+    }
+    if (role === 'admin' && user.role !== 'admin') {
+      res.status(403).json({ message: 'Le rôle Administrateur est réservé au compte président déjà provisionné.' });
       return;
     }
     if (
@@ -1912,12 +2040,42 @@ async function createApiApp(): Promise<express.Express> {
       res.status(409).json({ message: 'Impossible de retirer le dernier administrateur actif.' });
       return;
     }
+    if (user.id === req.user!.id && user.role !== role) {
+      res.status(409).json({ message: 'Vous ne pouvez pas modifier votre propre rôle.' });
+      return;
+    }
     user.role = role;
+    if (role === 'admin') {
+      delete user.permissions;
+    } else {
+      user.permissions = [...ROLE_DEFAULT_PERMISSIONS[role]];
+    }
     await saveDb();
     res.json({ user: sanitizeUser(user) });
   }));
 
-  app.put('/api/admin/users/:id/status', requireAuth, requireRoles('admin'), asyncRoute(async (req, res) => {
+  app.put('/api/admin/users/:id/permissions', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
+    const { permissions } = req.body || {};
+    const user = db.users.find(candidate => candidate.id === req.params.id);
+    if (
+      !user ||
+      user.role === 'admin' ||
+      !Array.isArray(permissions) ||
+      permissions.some((permission: unknown) => !isPermission(permission))
+    ) {
+      res.status(400).json({ message: 'Utilisateur ou autorisations invalides. Les accès administrateur sont réservés au président.' });
+      return;
+    }
+    if (user.id === req.user!.id) {
+      res.status(409).json({ message: 'Vous ne pouvez pas modifier vos propres autorisations.' });
+      return;
+    }
+    user.permissions = [...new Set(permissions as Permission[])];
+    await saveDb();
+    res.json({ user: sanitizeUser(user) });
+  }));
+
+  app.put('/api/admin/users/:id/status', requireAuth, requirePermission('manage_members'), asyncRoute(async (req: AuthRequest, res) => {
     const { status } = req.body || {};
     const user = db.users.find(u => u.id === req.params.id);
     if (!user || !['actif', 'en_attente', 'suspendu', 'renvoye'].includes(status)) {
@@ -1933,12 +2091,20 @@ async function createApiApp(): Promise<express.Express> {
       res.status(409).json({ message: 'Impossible de désactiver le dernier administrateur actif.' });
       return;
     }
+    if (user.id === req.user!.id && user.role === 'admin' && status !== 'actif') {
+      res.status(409).json({ message: 'Vous ne pouvez pas désactiver votre propre compte président.' });
+      return;
+    }
+    if (user.role === 'admin' && req.user!.role !== 'admin') {
+      res.status(403).json({ message: 'Seul le président peut gérer un compte administrateur.' });
+      return;
+    }
     user.status = status;
     await saveDb();
     res.json({ user: sanitizeUser(user) });
   }));
 
-  app.put('/api/admin/users/:id/points', requireAuth, requireRoles('admin'), asyncRoute(async (req, res) => {
+  app.put('/api/admin/users/:id/points', requireAuth, requirePermission('manage_points'), asyncRoute(async (req, res) => {
     const { delta } = req.body || {};
     const user = db.users.find(u => u.id === req.params.id);
     if (!user) {
@@ -1951,9 +2117,9 @@ async function createApiApp(): Promise<express.Express> {
     res.json({ user: sanitizeUser(user) });
   }));
 
-  app.delete('/api/admin/users/:id', requireAuth, requireRoles('admin'), asyncRoute(async (req: AuthRequest, res) => {
+  app.delete('/api/admin/users/:id', requireAuth, requirePermission('manage_members'), asyncRoute(async (req: AuthRequest, res) => {
     if (req.params.id === req.user!.id) {
-      res.status(400).json({ message: 'Impossible de supprimer votre propre compte admin.' });
+      res.status(400).json({ message: 'Impossible de supprimer votre propre compte.' });
       return;
     }
     const idx = db.users.findIndex(u => u.id === req.params.id);
@@ -1965,13 +2131,17 @@ async function createApiApp(): Promise<express.Express> {
       res.status(409).json({ message: 'Impossible de supprimer le dernier administrateur actif.' });
       return;
     }
+    if (db.users[idx].role === 'admin' && req.user!.role !== 'admin') {
+      res.status(403).json({ message: 'Seul le président peut supprimer un compte administrateur.' });
+      return;
+    }
     db.users.splice(idx, 1);
     db.setupInvites = db.setupInvites.filter(invite => invite.userId !== req.params.id);
     await saveDb();
     res.json({ message: 'Utilisateur supprimé.' });
   }));
 
-  app.get('/api/admin/stats', requireAuth, requireRoles('admin'), asyncRoute(async (_req, res) => {
+  app.get('/api/admin/stats', requireAuth, requirePermission('view_statistics'), asyncRoute(async (_req, res) => {
     const activeUsers = db.users.filter(u => u.status === 'actif');
     const pendingCount =
       db.users.filter(u => u.status === 'en_attente').length +
