@@ -2,19 +2,13 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Avatar } from '../ui/Avatar';
 import { ArrowRight, Github, Medal } from 'lucide-react';
+import { POLES } from '../../lib/memberOptions';
 
 export const VisitorShowcasePage: React.FC = () => {
   const { publicProjects, publicTopMembers, setSelectedProject, navigate, isAuthenticated } = useApp();
   const [selectedPole, setSelectedPole] = useState<string>('Tous');
 
-  const poles = [
-    'Tous',
-    'Systèmes Embarqués',
-    'Réseaux & Télécoms',
-    'Dev & Cloud',
-    'IA & Data Science',
-    'Cybersécurité',
-  ];
+  const poles = ['Tous', ...POLES];
 
   const filtered = selectedPole === 'Tous'
     ? publicProjects

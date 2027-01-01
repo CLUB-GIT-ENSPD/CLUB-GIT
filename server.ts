@@ -12,6 +12,8 @@ import {
   isPermission,
   ROLE_DEFAULT_PERMISSIONS,
 } from './src/lib/permissions.ts';
+import { shouldAwardTaskCompletionPoints } from './src/lib/rewardRules.ts';
+import { FILIERE_OPTIONS, getSuggestedFiliere, LEVELS, POLES } from './src/lib/memberOptions.ts';
 import type { Permission } from './src/types/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -665,9 +667,12 @@ function normalizeDbState(state: Partial<DbState>): DbState {
   };
   normalized.users = normalized.users.filter(user => !BUILT_IN_USER_IDS.has(user.id));
   normalized.projects = normalized.projects.filter(project => !DEMO_PROJECT_IDS.has(project.id));
-  normalized.tasks = normalized.tasks.filter(task =>
-    !DEMO_TASK_IDS.has(task.id) && !DEMO_PROJECT_IDS.has(task.projectId)
-  );
+  normalized.tasks = normalized.tasks
+    .filter(task => !DEMO_TASK_IDS.has(task.id) && !DEMO_PROJECT_IDS.has(task.projectId))
+    .map(task => ({
+      ...task,
+      pointsGranted: task.status === 'done' || task.pointsGranted === true,
+    }));
   normalized.events = normalized.events.filter(event => !DEMO_EVENT_IDS.has(event.id));
   normalized.candidatures = normalized.candidatures.filter(
     candidature => !DEMO_PROJECT_IDS.has(candidature.projectId)
@@ -997,10 +1002,9 @@ function createMemberAccount(input: {
     email.length > 180 ||
     !matricule ||
     matricule.length > 40 ||
-    !input.level.trim() ||
-    input.level.trim().length > 40 ||
+    !LEVELS.some(level => level === input.level.trim()) ||
     !input.filiere.trim() ||
-    input.filiere.trim().length > 80 ||
+    !FILIERE_OPTIONS.includes(input.filiere.trim()) ||
     !validRoles.includes(role) ||
     (input.permissions !== undefined &&
       (!Array.isArray(input.permissions) || input.permissions.some(permission => !isPermission(permission)))) ||
@@ -1049,13 +1053,7 @@ function createMemberAccount(input: {
 }
 
 function isValidPole(value: unknown): value is string {
-  return [
-    'Dev & Cloud',
-    'IA & Data Science',
-    'Réseaux & Télécoms',
-    'Cybersécurité',
-    'Systèmes Embarqués',
-  ].includes(String(value));
+  return POLES.some(pole => pole === value);
 }
 
 function activeAdminCount(): number {
@@ -1397,6 +1395,7 @@ async function createApiApp(): Promise<express.Express> {
       status: 'todo',
       priority: priority || 'Moyenne',
       points: Number(points) || 30,
+      pointsGranted: false,
       dueDate: dueDate || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
       createdAt: new Date().toISOString().split('T')[0],
     };
@@ -1425,14 +1424,19 @@ async function createApiApp(): Promise<express.Express> {
       res.status(400).json({ message: 'Statut de tâche invalide.' });
       return;
     }
-    const wasNotDone = task.status !== 'done';
+    const shouldGrantPoints = shouldAwardTaskCompletionPoints(
+      task.status,
+      status,
+      task.pointsGranted === true
+    );
     task.status = status;
-    if (wasNotDone && status === 'done') {
+    if (shouldGrantPoints) {
       const assignee = db.users.find(u => u.id === task.assignedToId);
       if (assignee) {
         assignee.points += task.points;
         assignee.completedTasksCount += 1;
         assignee.rankTitle = getRankTitle(assignee.points);
+        task.pointsGranted = true;
       }
     }
     await saveDb();
@@ -1801,13 +1805,10 @@ async function createApiApp(): Promise<express.Express> {
       const { matricule, pole } = req.body || {};
       const levelInput = typeof req.body?.level === 'string' ? req.body.level.trim() : '';
       const requestedFiliere = typeof req.body?.filiere === 'string' ? req.body.filiere : '';
-      const filiere = submission.track === 'telecoms'
-        ? 'Télécoms'
-        : submission.track === 'informatique'
-          ? 'Informatique'
-          : requestedFiliere;
-      const discipline = submission.track === 'telecoms' ? 'Télécoms' : 'GIT';
-      const level = levelInput || (submission.level ? `${discipline} ${submission.level}` : '');
+      const filiere = FILIERE_OPTIONS.includes(requestedFiliere)
+        ? requestedFiliere
+        : getSuggestedFiliere(submission.track);
+      const level = levelInput || (submission.level ? `Niveau ${submission.level}` : '');
       const requestedRole = req.body?.role;
       const role = ['membre', 'chef_projet', 'censeur', 'admin'].find(
         (candidate): candidate is Role => candidate === requestedRole
@@ -1906,7 +1907,7 @@ async function createApiApp(): Promise<express.Express> {
 
       user.sourceSubmissionId = submissionId;
       if (!user.filiere && submission.track) {
-        user.filiere = submission.track === 'telecoms' ? 'Télécoms' : 'Informatique';
+        user.filiere = getSuggestedFiliere(submission.track);
       }
       await saveDb();
       res.json({ message: 'Candidature liée au compte existant.' });

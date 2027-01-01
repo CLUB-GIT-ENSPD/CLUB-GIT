@@ -3,30 +3,10 @@ import { useApp } from '../../context/AppContext';
 import { Permission, Pole, Role } from '../../types';
 import { apiRequest } from '../../lib/api';
 import { ROLE_DEFAULT_PERMISSIONS } from '../../lib/permissions';
+import { FILIERE_GROUPS, getSuggestedFiliere, LEVELS, POLES } from '../../lib/memberOptions';
 import { Avatar } from '../ui/Avatar';
 import { AlertCircle, Check, Copy, Link2, UserPlus } from 'lucide-react';
 import { PermissionChecklist } from './PermissionChecklist';
-
-const POLES: Pole[] = [
-  'Dev & Cloud',
-  'IA & Data Science',
-  'Réseaux & Télécoms',
-  'Systèmes Embarqués',
-  'Cybersécurité',
-];
-
-const LEVELS = [
-  'GIT 1',
-  'GIT 2',
-  'GIT 3',
-  'GIT 4',
-  'GIT 5',
-  'Télécoms 1',
-  'Télécoms 2',
-  'Télécoms 3',
-  'Télécoms 4',
-  'Télécoms 5',
-];
 
 const inputClass =
   'w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white';
@@ -48,8 +28,8 @@ const EMPTY_FORM: MemberForm = {
   email: '',
   telephone: '',
   matricule: '',
-  level: 'GIT 1',
-  filiere: 'Informatique',
+  level: LEVELS[0],
+  filiere: getSuggestedFiliere('informatique'),
   pole: 'Dev & Cloud',
   role: 'membre',
   permissions: [],
@@ -142,8 +122,7 @@ export const AdminInscriptionsPage: React.FC = () => {
   const renderProfileFields = (
     values: MemberForm,
     update: React.Dispatch<React.SetStateAction<MemberForm>>,
-    includeIdentity: boolean,
-    includeFiliere = false
+    includeIdentity: boolean
   ) => (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
       {includeIdentity && (
@@ -172,15 +151,16 @@ export const AdminInscriptionsPage: React.FC = () => {
           {LEVELS.map(level => <option key={level} value={level}>{level}</option>)}
         </select>
       </label>
-      {(includeIdentity || includeFiliere) && (
-        <label className="space-y-1">
-          <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Filière académique</span>
-          <select className={inputClass} value={values.filiere} onChange={e => update(prev => ({ ...prev, filiere: e.target.value }))}>
-            <option value="Informatique">Informatique</option>
-            <option value="Télécoms">Télécoms</option>
-          </select>
-        </label>
-      )}
+      <label className="space-y-1">
+        <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Filière académique</span>
+        <select className={inputClass} value={values.filiere} onChange={e => update(prev => ({ ...prev, filiere: e.target.value }))}>
+          {FILIERE_GROUPS.map(group => (
+            <optgroup key={group.label} label={group.label}>
+              {group.options.map(filiere => <option key={filiere} value={filiere}>{filiere}</option>)}
+            </optgroup>
+          ))}
+        </select>
+      </label>
       <label className="space-y-1">
         <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Pôle</span>
         <select className={inputClass} value={values.pole} onChange={e => update(prev => ({ ...prev, pole: e.target.value as Pole }))}>
@@ -324,10 +304,10 @@ export const AdminInscriptionsPage: React.FC = () => {
       ) : (
         <div className="space-y-3">
           {adminInscriptions.map(applicant => {
-            const suggestedLevel = applicant.level
-              ? `${applicant.track === 'telecoms' ? 'Télécoms' : 'GIT'} ${applicant.level}`
-              : 'GIT 1';
-            const matchedLevel = LEVELS.includes(suggestedLevel) ? suggestedLevel : 'GIT 1';
+            const levelNumber = Number(applicant.level);
+            const matchedLevel = Number.isInteger(levelNumber) && levelNumber >= 1 && levelNumber <= LEVELS.length
+              ? LEVELS[levelNumber - 1]
+              : LEVELS[0];
 
             return (
               <article
@@ -370,8 +350,7 @@ export const AdminInscriptionsPage: React.FC = () => {
                         {renderProfileFields(
                           form,
                           setForm,
-                          false,
-                          !applicant.track
+                          false
                         )}
                         {renderAccessFields(form, setForm)}
                       </div>
@@ -400,7 +379,7 @@ export const AdminInscriptionsPage: React.FC = () => {
                             setForm({
                               ...EMPTY_FORM,
                               level: matchedLevel,
-                              filiere: applicant.track === 'telecoms' ? 'Télécoms' : 'Informatique',
+                              filiere: getSuggestedFiliere(applicant.track),
                             });
                             setCreatingFor(applicant.id);
                             setError(null);

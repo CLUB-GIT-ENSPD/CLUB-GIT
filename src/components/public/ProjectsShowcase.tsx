@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Github, ExternalLink, ArrowRight, Send, Check } from 'lucide-react';
+import { POLES } from '../../lib/memberOptions';
 
 export const ProjectsShowcase: React.FC = () => {
   const {
@@ -15,14 +16,7 @@ export const ProjectsShowcase: React.FC = () => {
 
   if (!currentUser) return null;
 
-  const polesList: string[] = [
-    'Tous',
-    'Systèmes Embarqués',
-    'Réseaux & Télécoms',
-    'Dev & Cloud',
-    'IA & Data Science',
-    'Cybersécurité',
-  ];
+  const polesList = ['Tous', ...POLES];
 
   const filteredProjects = selectedPole === 'Tous'
     ? projects

@@ -65,7 +65,8 @@ et son responsable. Les événements généraux restent ouverts aux membres acti
 Les points débloquent les cinq niveaux existants et leurs avantages non
 monétaires. Le seuil d'assiduité de chaque niveau est conservé ; les montants
 en FCFA ont été retirés. La validation du compte attribue les 50 points de
-bienvenue.
+bienvenue. Les points d'une tâche ne sont attribués qu'une seule fois, à sa
+première transition vers « terminé », même si son statut est ensuite réouvert.
 
 ## Rôles et autorisations
 

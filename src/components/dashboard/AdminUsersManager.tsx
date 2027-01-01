@@ -5,6 +5,7 @@ import { Avatar } from '../ui/Avatar';
 import { apiRequest } from '../../lib/api';
 import { Copy, Link2, Trash2 } from 'lucide-react';
 import { PermissionChecklist } from '../admin/PermissionChecklist';
+import { POLES } from '../../lib/memberOptions';
 
 interface AdminUsersManagerProps {
   readOnly?: boolean;
@@ -43,7 +44,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({ readOnly =
   const sourceUsers = canManageMembers || canManagePoints ? adminUsers : directoryUsers;
   const tableColumnCount =
     5 + Number(canManageMembers) + Number(canManageMembers || canManagePoints);
-  const poles = ['Tous', 'Dev & Cloud', 'IA & Data Science', 'Réseaux & Télécoms', 'Systèmes Embarqués', 'Cybersécurité'];
+  const poles = ['Tous', ...POLES];
 
   const filtered = filterPole === 'Tous'
     ? sourceUsers

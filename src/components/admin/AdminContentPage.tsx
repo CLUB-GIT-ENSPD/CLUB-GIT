@@ -3,6 +3,7 @@ import { CalendarPlus, Check, FolderPlus, ListTodo, XCircle } from 'lucide-react
 import { useApp } from '../../context/AppContext';
 import { EventItem, Pole, ProjectStatus, TaskPriority } from '../../types';
 import { hasPermission } from '../../lib/permissions';
+import { POLES } from '../../lib/memberOptions';
 
 type ContentTab = 'projects' | 'tasks' | 'events' | 'applications';
 
@@ -232,7 +233,7 @@ export const AdminContentPage: React.FC = () => {
             <textarea maxLength={5000} rows={3} className={fieldClass} placeholder="Description détaillée" value={projectForm.fullDesc} onChange={event => setProjectForm({ ...projectForm, fullDesc: event.target.value })} />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <select className={fieldClass} value={projectForm.pole} onChange={event => setProjectForm({ ...projectForm, pole: event.target.value as Pole })}>
-                <option>Dev & Cloud</option><option>IA & Data Science</option><option>Réseaux & Télécoms</option><option>Cybersécurité</option><option>Systèmes Embarqués</option>
+                {POLES.map(pole => <option key={pole} value={pole}>{pole}</option>)}
               </select>
               <select className={fieldClass} value={projectForm.status} onChange={event => setProjectForm({ ...projectForm, status: event.target.value as ProjectStatus })}>
                 <option>En R&D</option><option>Prototype</option><option>En production</option><option>Hackathon</option><option>Terminé</option>

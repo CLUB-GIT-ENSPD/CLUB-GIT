@@ -9,6 +9,8 @@ import {
   Wifi,
   ShieldCheck,
   Database,
+  Palette,
+  Gamepad2,
   Calendar,
   MapPin,
 } from 'lucide-react';
@@ -22,6 +24,8 @@ export const VisitorHomePage: React.FC = () => {
     { name: 'Réseaux & Télécoms', icon: <Wifi className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />, desc: 'Planification fibre, faisceaux hertziens et architecture IP.' },
     { name: 'Systèmes Embarqués', icon: <Cpu className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />, desc: 'Microcontrôleurs ESP32, capteurs LoRaWAN et robotique.' },
     { name: 'Cybersécurité', icon: <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />, desc: 'Audit réseau, sondes IDS et bonnes pratiques applicatives.' },
+    { name: 'Design', icon: <Palette className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />, desc: 'Identité visuelle, interfaces et expérience utilisateur.' },
+    { name: 'Jeux vidéo', icon: <Gamepad2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />, desc: 'Conception, développement et prototypage de jeux vidéo.' },
   ];
 
   return (

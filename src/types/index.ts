@@ -11,7 +11,14 @@ export type Permission =
   | 'view_statistics'
   | 'view_directory';
 
-export type Pole = 'Dev & Cloud' | 'IA & Data Science' | 'Réseaux & Télécoms' | 'Cybersécurité' | 'Systèmes Embarqués';
+export type Pole =
+  | 'Dev & Cloud'
+  | 'IA & Data Science'
+  | 'Réseaux & Télécoms'
+  | 'Cybersécurité'
+  | 'Systèmes Embarqués'
+  | 'Design'
+  | 'Jeux vidéo';
 
 export interface User {
   id: string;
@@ -72,6 +79,7 @@ export interface Task {
   status: TaskStatus;
   priority: TaskPriority;
   points: number;
+  pointsGranted?: boolean;
   dueDate: string;
   createdAt: string;
 }
