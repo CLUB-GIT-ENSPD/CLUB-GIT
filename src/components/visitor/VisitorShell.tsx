@@ -2,6 +2,7 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
+import { BrandLogo } from '../brand/BrandLogo';
 import {
   Home,
   FolderKanban,
@@ -47,9 +48,7 @@ export const VisitorShell: React.FC<VisitorShellProps> = ({ children }) => {
             onClick={() => navigate('/')}
             className="flex items-center gap-2 sm:gap-2.5 text-left focus:outline-none min-w-0"
           >
-            <div className="w-8 h-8 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 flex items-center justify-center font-mono font-bold text-xs tracking-wider shrink-0">
-              GIT
-            </div>
+            <BrandLogo className="w-8 h-8 rounded-lg object-contain shrink-0" />
             <div className="min-w-0">
               <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
                 Club GIT

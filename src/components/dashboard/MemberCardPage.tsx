@@ -1,6 +1,7 @@
 import React from 'react';
 import { CreditCard } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { BrandLogo } from '../brand/BrandLogo';
 
 export const MemberCardPage: React.FC = () => {
   const { currentUser } = useApp();
@@ -27,9 +28,7 @@ export const MemberCardPage: React.FC = () => {
 
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-xs font-black tracking-wider text-slate-950">
-              GIT
-            </div>
+            <BrandLogo className="h-11 w-11 rounded-xl object-contain" />
             <div>
               <p className="text-sm font-bold tracking-wide">CLUB GIT</p>
               <p className="text-[11px] text-slate-300">ENSPD · Douala</p>

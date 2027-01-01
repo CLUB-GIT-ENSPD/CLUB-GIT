@@ -5,6 +5,7 @@ import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
 import { Avatar } from '../ui/Avatar';
 import { hasPermission } from '../../lib/permissions';
+import { BrandLogo } from '../brand/BrandLogo';
 import {
   Home,
   FolderKanban,
@@ -236,9 +237,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             onClick={() => handleNav('/dashboard')}
             className="flex items-center gap-2.5 text-left focus:outline-none"
           >
-            <div className="w-8 h-8 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 flex items-center justify-center font-mono font-bold text-xs tracking-wider">
-              GIT
-            </div>
+            <BrandLogo className="w-8 h-8 rounded-lg object-contain shrink-0" />
             <div>
               <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-white leading-tight">
                 Club GIT
@@ -311,9 +310,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               onClick={() => handleNav('/dashboard')}
               className="flex items-center gap-2 min-w-0 flex-1 text-left"
             >
-              <span className="w-7 h-7 rounded-md bg-slate-900 dark:bg-white text-white dark:text-slate-950 flex items-center justify-center font-mono font-bold text-[10px] shrink-0">
-                GIT
-              </span>
+              <BrandLogo className="w-7 h-7 rounded-md object-contain shrink-0" />
               <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                 {pageTitles[currentPath] || 'Espace membre'}
               </span>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Smartphone, Share, PlusSquare, X } from 'lucide-react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { BrandLogo } from '../brand/BrandLogo';
 
 interface PWAInstallButtonProps {
   compact?: boolean;
@@ -53,9 +54,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
             >
               <div className="flex items-start justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 flex items-center justify-center font-bold text-xs shrink-0">
-                    GIT
-                  </div>
+                  <BrandLogo className="w-9 h-9 rounded-lg object-contain shrink-0" />
                   <div>
                     <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                       Installer Club GIT ENSPD
