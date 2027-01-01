@@ -4,10 +4,11 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool } from 'pg';
-import webpush from 'web-push';
+import { sendNotification, setVapidDetails } from 'web-push';
 import { config as loadEnv } from 'dotenv';
 import { fileURLToPath } from 'url';
 import { hashPassword, verifyPassword } from './server/passwords.ts';
+import { decryptElectionKey, encryptElectionKey, type EncryptedElectionKey } from './server/electionKeyEncryption.ts';
 import {
   getEffectivePermissions,
   isPermission,
@@ -16,6 +17,13 @@ import {
 import { shouldAwardTaskCompletionPoints } from './src/lib/rewardRules.ts';
 import { renderNotificationTemplate } from './src/lib/notificationTemplates.ts';
 import { FILIERE_OPTIONS, getSuggestedFiliere, LEVELS, POLES } from './src/lib/memberOptions.ts';
+import {
+  createBlindVoteKeyPair,
+  decodeBase64Url,
+  encodeBase64Url,
+  signBlindVoteRequest,
+  verifyBlindVoteCredential,
+} from './src/lib/votingCrypto.ts';
 import type { Permission } from './src/types/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -82,6 +90,18 @@ interface DbPushSubscription {
   endpoint: string;
   keys: { p256dh: string; auth: string };
   createdAt: string;
+}
+
+interface ElectionRow {
+  id: string;
+  title: string;
+  description: string;
+  options: string[];
+  opens_at: Date | string;
+  closes_at: Date | string;
+  status: 'open' | 'closed';
+  public_key: JsonWebKey;
+  created_at: Date | string;
 }
 
 interface DbState {
@@ -637,6 +657,43 @@ create table if not exists audition_submissions (
 
 create index if not exists audition_submissions_submitted_at_idx
   on audition_submissions (submitted_at desc);
+
+create table if not exists club_git_elections (
+  id uuid primary key,
+  title text not null,
+  description text not null default '',
+  options jsonb not null,
+  opens_at timestamptz not null,
+  closes_at timestamptz not null,
+  status text not null check (status in ('open', 'closed')),
+  public_key jsonb not null,
+  created_by text not null,
+  created_at timestamptz not null default now(),
+  check (closes_at > opens_at)
+);
+
+create table if not exists club_git_election_signing_keys (
+  election_id uuid primary key references club_git_elections(id) on delete cascade,
+  private_key jsonb not null
+);
+
+create table if not exists club_git_election_issuances (
+  election_id uuid not null references club_git_elections(id) on delete cascade,
+  user_id text not null,
+  blinded_message_hash text not null,
+  issued_at timestamptz not null default now(),
+  primary key (election_id, user_id)
+);
+
+create index if not exists club_git_election_issuances_user_idx
+  on club_git_election_issuances (user_id, election_id);
+
+create table if not exists club_git_anonymous_ballots (
+  election_id uuid not null references club_git_elections(id) on delete cascade,
+  credential_hash text not null,
+  choice_index smallint not null check (choice_index >= 0),
+  primary key (election_id, credential_hash)
+);
 `;
 
 function getDatabaseUrl(): string {
@@ -1047,13 +1104,13 @@ async function deliverPushNotifications(deliveries: PushDelivery[]): Promise<voi
   }
 
   try {
-    webpush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
+    setVapidDetails(config.subject, config.publicKey, config.privateKey);
   } catch (error) {
     console.error('Configuration VAPID invalide :', error);
     return;
   }
   const results = await Promise.allSettled(deliveries.map(async ({ subscription, payload }) =>
-    webpush.sendNotification(subscription, JSON.stringify(payload))
+    sendNotification(subscription, JSON.stringify(payload))
   ));
   const expiredEndpoints = new Set<string>();
 
@@ -1273,6 +1330,15 @@ function activeAdminCount(): number {
   return db.users.filter(user => user.role === 'admin' && user.status === 'actif').length;
 }
 
+function getElectionStatus(
+  election: Pick<ElectionRow, 'opens_at' | 'closes_at' | 'status'>,
+  now = Date.now()
+): 'upcoming' | 'open' | 'closed' {
+  if (election.status === 'closed' || new Date(election.closes_at).getTime() <= now) return 'closed';
+  if (new Date(election.opens_at).getTime() > now) return 'upcoming';
+  return 'open';
+}
+
 function sanitizeUser(u: DbUser, includeFiliere = true, includePermissions = true) {
   const { passwordHash, sourceSubmissionId, permissions: _permissions, ...rest } = u;
   const filiere = includeFiliere
@@ -1352,7 +1418,13 @@ async function createApiApp(): Promise<express.Express> {
   const app = express();
   app.use(express.json());
   if (process.env.VERCEL === '1') {
-    app.use(attachRequestDbContext);
+    app.use((req, res, next) => {
+      if (req.method === 'POST' && /^\/api\/votes\/[0-9a-f-]+\/ballots$/i.test(req.path)) {
+        next();
+        return;
+      }
+      attachRequestDbContext(req, res, next);
+    });
   }
 
   // =========================================================================
@@ -1468,6 +1540,333 @@ async function createApiApp(): Promise<express.Express> {
   app.get('/api/me', requireAuth, (req: AuthRequest, res) => {
     res.json({ user: sanitizeUser(req.user!) });
   });
+
+  app.get('/api/votes', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { rows } = await getPool().query<ElectionRow>(
+      `select id, title, description, options, opens_at, closes_at, status, public_key, created_at
+         from club_git_elections
+        order by created_at desc`
+    );
+    const issuedResult = await getPool().query<{ election_id: string }>(
+      'select election_id from club_git_election_issuances where user_id = $1',
+      [req.user!.id]
+    );
+    const issuedElectionIds = new Set(issuedResult.rows.map(row => row.election_id));
+    const closedIds = rows
+      .filter(election => getElectionStatus(election) === 'closed')
+      .map(election => election.id);
+    const ballotCounts = closedIds.length
+      ? await getPool().query<{ election_id: string; choice_index: number; votes: number }>(
+          `select election_id, choice_index, count(*)::int as votes
+             from club_git_anonymous_ballots
+            where election_id = any($1::uuid[])
+            group by election_id, choice_index`,
+          [closedIds]
+        )
+      : { rows: [] };
+    const countsByElection = new Map<string, number[]>();
+    for (const count of ballotCounts.rows) {
+      const counts = countsByElection.get(count.election_id) || [];
+      counts[count.choice_index] = count.votes;
+      countsByElection.set(count.election_id, counts);
+    }
+
+    res.json({
+      data: rows.map(election => {
+        const status = getElectionStatus(election);
+        const counts = countsByElection.get(election.id) || [];
+        const results = status === 'closed'
+          ? election.options.map((label, index) => ({ label, votes: counts[index] || 0 }))
+          : undefined;
+        return {
+          id: election.id,
+          title: election.title,
+          description: election.description,
+          options: election.options,
+          opensAt: election.opens_at,
+          closesAt: election.closes_at,
+          status,
+          publicKey: election.public_key,
+          credentialIssued: issuedElectionIds.has(election.id),
+          ...(results ? {
+            results,
+            totalVotes: results.reduce((total, result) => total + result.votes, 0),
+          } : {}),
+        };
+      }),
+    });
+  }));
+
+  app.post(
+    '/api/admin/votes',
+    requireAuth,
+    requirePermission('manage_elections'),
+    asyncRoute(async (req: AuthRequest, res) => {
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+      const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+      const options = Array.isArray(req.body?.options)
+        ? req.body.options.map((option: unknown) => typeof option === 'string' ? option.trim() : '')
+        : [];
+      const opensAt = typeof req.body?.opensAt === 'string' ? new Date(req.body.opensAt) : null;
+      const closesAt = typeof req.body?.closesAt === 'string' ? new Date(req.body.closesAt) : null;
+      if (
+        title.length < 4 ||
+        title.length > 180 ||
+        description.length > 1200 ||
+        options.length < 2 ||
+        options.length > 12 ||
+        options.some((option: string) => option.length < 1 || option.length > 120) ||
+        new Set(options.map((option: string) => option.toLocaleLowerCase('fr-FR'))).size !== options.length ||
+        !opensAt ||
+        !closesAt ||
+        Number.isNaN(opensAt.getTime()) ||
+        Number.isNaN(closesAt.getTime()) ||
+        closesAt <= opensAt ||
+        closesAt.getTime() <= Date.now()
+      ) {
+        res.status(400).json({ message: 'Vérifiez la question, les choix et les dates du scrutin.' });
+        return;
+      }
+
+      const id = crypto.randomUUID();
+      const keys = await createBlindVoteKeyPair();
+      const encryptedPrivateKey = encryptElectionKey(keys.privateKey);
+      const client = await getPool().connect();
+      try {
+        await client.query('begin');
+        await client.query(
+          `insert into club_git_elections
+             (id, title, description, options, opens_at, closes_at, status, public_key, created_by)
+           values ($1, $2, $3, $4::jsonb, $5, $6, 'open', $7::jsonb, $8)`,
+          [
+            id,
+            title,
+            description,
+            JSON.stringify(options),
+            opensAt.toISOString(),
+            closesAt.toISOString(),
+            JSON.stringify(keys.publicKey),
+            req.user!.id,
+          ]
+        );
+        await client.query(
+          'insert into club_git_election_signing_keys (election_id, private_key) values ($1, $2::jsonb)',
+          [id, JSON.stringify(encryptedPrivateKey)]
+        );
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback');
+        throw error;
+      } finally {
+        client.release();
+      }
+
+      res.status(201).json({ message: 'Scrutin créé.' });
+    })
+  );
+
+  app.post(
+    '/api/admin/votes/:id/close',
+    requireAuth,
+    requirePermission('manage_elections'),
+    asyncRoute(async (req, res) => {
+      if (!UUID_PATTERN.test(req.params.id)) {
+        res.status(400).json({ message: 'Identifiant de scrutin invalide.' });
+        return;
+      }
+      const result = await getPool().query(
+        `update club_git_elections
+            set status = 'closed'
+          where id = $1
+          returning id`,
+        [req.params.id]
+      );
+      if (!result.rows[0]) {
+        res.status(404).json({ message: 'Scrutin introuvable.' });
+        return;
+      }
+      res.json({ message: 'Scrutin clôturé.' });
+    })
+  );
+
+  app.post(
+    '/api/votes/:id/credentials/blind-sign',
+    requireAuth,
+    asyncRoute(async (req: AuthRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!UUID_PATTERN.test(req.params.id) || typeof req.body?.blindedMessage !== 'string') {
+        res.status(400).json({ message: 'Demande de vote invalide.' });
+        return;
+      }
+      let blindedMessage: Uint8Array;
+      try {
+        blindedMessage = decodeBase64Url(req.body.blindedMessage);
+      } catch {
+        res.status(400).json({ message: 'Demande de vote invalide.' });
+        return;
+      }
+      if (blindedMessage.length !== 256) {
+        res.status(400).json({ message: 'Demande de vote invalide.' });
+        return;
+      }
+
+      const blindedMessageHash = crypto.createHash('sha256').update(blindedMessage).digest('hex');
+      const client = await getPool().connect();
+      try {
+        await client.query('begin');
+        const electionResult = await client.query<ElectionRow>(
+          `select id, title, description, options, opens_at, closes_at, status, public_key, created_at
+             from club_git_elections
+            where id = $1
+            for share`,
+          [req.params.id]
+        );
+        const election = electionResult.rows[0];
+        if (!election) {
+          throw Object.assign(new Error('Scrutin introuvable.'), { status: 404 });
+        }
+        if (getElectionStatus(election) !== 'open') {
+          throw Object.assign(new Error('Ce scrutin n’est pas ouvert au vote.'), { status: 409 });
+        }
+
+        const inserted = await client.query(
+          `insert into club_git_election_issuances (election_id, user_id, blinded_message_hash)
+           values ($1, $2, $3)
+           on conflict (election_id, user_id) do nothing
+           returning user_id`,
+          [election.id, req.user!.id, blindedMessageHash]
+        );
+        if (!inserted.rows[0]) {
+          const existing = await client.query<{ blinded_message_hash: string }>(
+            `select blinded_message_hash
+               from club_git_election_issuances
+              where election_id = $1 and user_id = $2`,
+            [election.id, req.user!.id]
+          );
+          if (existing.rows[0]?.blinded_message_hash !== blindedMessageHash) {
+            throw Object.assign(
+              new Error('Un droit de vote a déjà été émis pour ce scrutin.'),
+              { status: 409 }
+            );
+          }
+        }
+
+        const keyResult = await client.query<{ private_key: EncryptedElectionKey }>(
+          'select private_key from club_git_election_signing_keys where election_id = $1',
+          [election.id]
+        );
+        if (!keyResult.rows[0]) throw new Error('Clé de signature du scrutin introuvable.');
+        const blindSignature = await signBlindVoteRequest(
+          decryptElectionKey(keyResult.rows[0].private_key),
+          blindedMessage
+        );
+        await client.query('commit');
+        res.json({ blindSignature: encodeBase64Url(blindSignature) });
+      } catch (error) {
+        await client.query('rollback');
+        throw error;
+      } finally {
+        client.release();
+      }
+    })
+  );
+
+  app.post('/api/votes/:id/ballots', asyncRoute(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const { preparedMessage: preparedValue, signature: signatureValue, choiceIndex } = req.body || {};
+    if (
+      !UUID_PATTERN.test(req.params.id) ||
+      typeof preparedValue !== 'string' ||
+      typeof signatureValue !== 'string' ||
+      !Number.isInteger(choiceIndex) ||
+      choiceIndex < 0 ||
+      !/^[A-Za-z0-9_-]+$/.test(preparedValue) ||
+      !/^[A-Za-z0-9_-]+$/.test(signatureValue)
+    ) {
+      res.status(400).json({ message: 'Bulletin de vote invalide.' });
+      return;
+    }
+
+    let preparedMessage: Uint8Array;
+    let signature: Uint8Array;
+    try {
+      preparedMessage = decodeBase64Url(preparedValue);
+      signature = decodeBase64Url(signatureValue);
+    } catch {
+      res.status(400).json({ message: 'Bulletin de vote invalide.' });
+      return;
+    }
+    if (preparedMessage.length > 512 || signature.length !== 256) {
+      res.status(400).json({ message: 'Bulletin de vote invalide.' });
+      return;
+    }
+
+    const electionResult = await getPool().query<ElectionRow>(
+      `select id, title, description, options, opens_at, closes_at, status, public_key, created_at
+         from club_git_elections
+        where id = $1`,
+      [req.params.id]
+    );
+    const election = electionResult.rows[0];
+    if (!election) {
+      res.status(404).json({ message: 'Scrutin introuvable.' });
+      return;
+    }
+    if (getElectionStatus(election) !== 'open') {
+      res.status(409).json({ message: 'Ce scrutin n’accepte plus de bulletins.' });
+      return;
+    }
+    if (choiceIndex >= election.options.length) {
+      res.status(400).json({ message: 'Choix de vote invalide.' });
+      return;
+    }
+
+    const verifiedMessage = await verifyBlindVoteCredential(
+      election.public_key,
+      election.id,
+      preparedValue,
+      signatureValue
+    );
+    if (!verifiedMessage) {
+      res.status(400).json({ message: 'Le droit de vote est invalide.' });
+      return;
+    }
+
+    const credentialHash = crypto.createHash('sha256').update(verifiedMessage).digest('hex');
+    const client = await getPool().connect();
+    try {
+      await client.query('begin');
+      const lockedElectionResult = await client.query<ElectionRow>(
+        `select id, title, description, options, opens_at, closes_at, status, public_key, created_at
+           from club_git_elections
+          where id = $1
+          for share`,
+        [election.id]
+      );
+      const lockedElection = lockedElectionResult.rows[0];
+      if (!lockedElection || getElectionStatus(lockedElection) !== 'open') {
+        throw Object.assign(new Error('Ce scrutin n’accepte plus de bulletins.'), { status: 409 });
+      }
+      if (choiceIndex >= lockedElection.options.length) {
+        throw Object.assign(new Error('Choix de vote invalide.'), { status: 400 });
+      }
+      await client.query(
+        `insert into club_git_anonymous_ballots (election_id, credential_hash, choice_index)
+         values ($1, $2, $3)
+         on conflict (election_id, credential_hash) do nothing`,
+        [election.id, credentialHash, choiceIndex]
+      );
+      await client.query('commit');
+      res.json({ message: 'Bulletin reçu.' });
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }));
 
   app.get('/api/notifications', requireAuth, (req: AuthRequest, res) => {
     const notifications = db.notifications

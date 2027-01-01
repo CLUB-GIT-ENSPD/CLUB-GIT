@@ -26,6 +26,11 @@ export const PERMISSION_OPTIONS: {
     description: 'Créer et publier les événements du club.',
   },
   {
+    id: 'manage_elections',
+    label: 'Scrutins',
+    description: 'Créer et clôturer les scrutins anonymes du club.',
+  },
+  {
     id: 'manage_attendance',
     label: 'Présences',
     description: 'Gérer les séances QR et consulter toutes les présences.',

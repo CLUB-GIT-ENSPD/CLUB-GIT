@@ -5,7 +5,7 @@ Le serveur local fournit l'interface React et l'API Express.
 
 ## Prérequis
 
-- Node.js 22.12 ou plus récent
+- Node.js 24.x (requis par la bibliothèque de signature aveugle)
 - npm
 
 ## Installation et démarrage
@@ -87,14 +87,36 @@ en FCFA ont été retirés. La validation du compte attribue les 50 points de
 bienvenue. Les points d'une tâche ne sont attribués qu'une seule fois, à sa
 première transition vers « terminé », même si son statut est ensuite réouvert.
 
+## Scrutins anonymes
+
+Configurez également `ELECTION_KEY_ENCRYPTION_KEY` dans les variables
+d’environnement Vercel. Générez-la une seule fois avec
+`node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`,
+stockez-la dans Vercel et conservez une copie sécurisée : les clés privées des
+scrutins sont chiffrées en AES-256-GCM dans PostgreSQL et ne peuvent pas être
+récupérées si cette variable est perdue.
+
+Les membres actifs se connectent pour obtenir un droit de vote à usage unique.
+Une signature aveugle (RFC 9474) sépare l’émission de ce droit du dépôt du
+bulletin : PostgreSQL conserve séparément l’éligibilité du membre et le choix
+anonyme, sans identifiant de membre ni horodatage dans la table des bulletins.
+Les résultats ne sont affichés qu’après la clôture du scrutin. La gestion des
+scrutins est réservée aux comptes autorisés avec `manage_elections`.
+
+L’application n’associe pas l’identité au bulletin, mais l’hébergeur peut
+traiter des métadonnées réseau comme l’adresse IP et l’heure des requêtes. Le
+vote n’est donc pas une garantie d’anonymat contre l’infrastructure
+d’hébergement elle-même. La bibliothèque cryptographique est chargée à la
+demande, uniquement lors de l’émission ou du dépôt d’un vote.
+
 ## Rôles et autorisations
 
 Les quatre rôles servent de profils initiaux : membre (aucun droit de gestion),
 chef de projet (gestion des tâches de ses propres projets), censeur (présences,
 discipline et annuaire) et président (`admin`, accès complet). Le président peut
 ajuster, pour chaque compte non-admin, les autorisations relatives aux comptes,
-projets, tâches, événements, présences, discipline, points, statistiques et
-annuaire, lors de sa création ou depuis « Utilisateurs & Rôles ». Les autorisations
+projets, tâches, événements, scrutins, présences, discipline, points,
+statistiques et annuaire, lors de sa création ou depuis « Utilisateurs & Rôles ». Les autorisations
 personnalisées remplacent le profil par défaut du rôle. Le rôle `admin` est
 réservé au compte président provisionné ; il ne peut pas être créé depuis le
 formulaire des membres ni limité par la checklist. Les vérifications sont faites

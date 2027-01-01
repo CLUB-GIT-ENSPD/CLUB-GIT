@@ -30,6 +30,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Info,
+  Vote,
 } from 'lucide-react';
 
 interface NavLinkItem {
@@ -99,6 +100,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           { path: '/evenements', label: 'Événements', shortLabel: 'Événements', icon: <Calendar className="w-4 h-4" /> },
         ]
       : []),
+    { path: '/votes', label: 'Scrutins anonymes', shortLabel: 'Votes', icon: <Vote className="w-4 h-4" /> },
     { path: '/forum', label: 'Forum technique', shortLabel: 'Forum', icon: <MessageSquare className="w-4 h-4" /> },
     ...(!isCenseurOrAdmin
       ? [{ path: '/mon-dossier', label: 'Mon dossier', shortLabel: 'Dossier', icon: <FileWarning className="w-4 h-4" /> }]
@@ -152,6 +154,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     '/presences': 'Présences QR',
     '/scores': 'Classement & Niveaux',
     '/evenements': 'Événements',
+    '/votes': 'Scrutins anonymes',
     '/forum': 'Forum technique',
     '/mon-dossier': 'Mon dossier disciplinaire',
     '/censeur/qrcodes': 'Séances & QR Codes',

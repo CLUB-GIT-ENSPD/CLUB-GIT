@@ -19,6 +19,7 @@ test('the president profile cannot lose its administrative permissions', () => {
 test('permission routing accepts any granted capability in a group', () => {
   assert.equal(hasAnyPermission({ role: 'membre', permissions: ['manage_events'] }, ['manage_projects', 'manage_events']), true);
   assert.equal(hasAnyPermission({ role: 'membre' }, ['manage_projects', 'manage_events']), false);
+  assert.equal(hasPermission({ role: 'membre', permissions: ['manage_elections'] }, 'manage_elections'), true);
 });
 
 test('custom permissions discard unknown values and malformed legacy data', () => {

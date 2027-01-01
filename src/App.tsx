@@ -22,6 +22,7 @@ import { AdminStatsPage } from './components/admin/AdminStatsPage';
 import { AdminContentPage } from './components/admin/AdminContentPage';
 import { ProjectDetailsModal } from './components/dashboard/ProjectDetailsModal';
 import { MemberCardPage } from './components/dashboard/MemberCardPage';
+import { VotingPage } from './components/dashboard/VotingPage';
 import { hasAnyPermission, hasPermission } from './lib/permissions';
 
 const AppRouter: React.FC = () => {
@@ -133,6 +134,8 @@ const AppRouter: React.FC = () => {
         return <RankingAndRewardsView />;
       case '/evenements':
         return <EventsSection />;
+      case '/votes':
+        return <VotingPage />;
       case '/forum':
         return <ForumView />;
       case '/mon-dossier':

@@ -5,6 +5,7 @@ export type Permission =
   | 'manage_projects'
   | 'manage_tasks'
   | 'manage_events'
+  | 'manage_elections'
   | 'manage_attendance'
   | 'manage_discipline'
   | 'manage_points'
