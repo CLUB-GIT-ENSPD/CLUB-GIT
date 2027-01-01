@@ -21,6 +21,7 @@ export default defineConfig({
         type: 'module'
       },
       manifest: {
+        id: '/',
         name: 'Club Génie',
         short_name: 'ClubGénie',
         description: 'Application de gestion du Club Génie Informatique & Télécoms',
@@ -28,11 +29,18 @@ export default defineConfig({
         background_color: '#0f172a',
         display: 'standalone',
         start_url: '/',
+        scope: '/',
         icons: [
           {
-            src: '/logo_git.jpg',
-            sizes: '278x279',
-            type: 'image/jpeg',
+            src: '/pwa-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: '/pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
             purpose: 'any'
           },
           {
