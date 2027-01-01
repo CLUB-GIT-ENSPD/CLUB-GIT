@@ -62,6 +62,25 @@ approuvés et le responsable du projet peuvent être choisis pour ses tâches.
 Un événement lié à un projet est réservable uniquement par ses membres approuvés
 et son responsable. Les événements généraux restent ouverts aux membres actifs.
 
+## Notifications Web Push
+
+Le centre de notifications conserve les alertes dans l’application. Les membres
+peuvent régler séparément les alertes de nouveaux projets et d’événements,
+personnaliser leur titre et leur message avec `{title}` et `{date}`, et choisir
+de recevoir des notifications push sur leurs appareils.
+
+Pour activer l’envoi push, générez une paire VAPID avec
+`npx web-push generate-vapid-keys`, puis configurez les variables suivantes dans
+`.env.local` en développement ou dans les paramètres d’environnement Vercel :
+
+- `VAPID_PUBLIC_KEY`
+- `VAPID_PRIVATE_KEY` (à garder secrète)
+- `VAPID_SUBJECT` (par exemple `mailto:admin@votre-domaine.cm`)
+
+Les notifications push nécessitent HTTPS et l’autorisation du navigateur.
+Sur iPhone/iPad, l’application doit être ajoutée à l’écran d’accueil et la
+version d’iOS doit prendre en charge les notifications Web Push.
+
 Les points débloquent les cinq niveaux existants et leurs avantages non
 monétaires. Le seuil d'assiduité de chaque niveau est conservé ; les montants
 en FCFA ont été retirés. La validation du compte attribue les 50 points de

@@ -4,6 +4,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool } from 'pg';
+import webpush from 'web-push';
 import { config as loadEnv } from 'dotenv';
 import { fileURLToPath } from 'url';
 import { hashPassword, verifyPassword } from './server/passwords.ts';
@@ -13,6 +14,7 @@ import {
   ROLE_DEFAULT_PERMISSIONS,
 } from './src/lib/permissions.ts';
 import { shouldAwardTaskCompletionPoints } from './src/lib/rewardRules.ts';
+import { renderNotificationTemplate } from './src/lib/notificationTemplates.ts';
 import { FILIERE_OPTIONS, getSuggestedFiliere, LEVELS, POLES } from './src/lib/memberOptions.ts';
 import type { Permission } from './src/types/index.ts';
 
@@ -53,6 +55,35 @@ interface DbSetupInvite {
   createdBy: string;
 }
 
+type NotificationKind = 'new_project' | 'new_event';
+
+interface DbNotification {
+  id: string;
+  userId: string;
+  kind: NotificationKind;
+  title: string;
+  message: string;
+  url: string;
+  createdAt: string;
+  readAt?: string;
+}
+
+interface NotificationPreferences {
+  projectEnabled: boolean;
+  eventEnabled: boolean;
+  projectTitleTemplate: string;
+  projectMessageTemplate: string;
+  eventTitleTemplate: string;
+  eventMessageTemplate: string;
+}
+
+interface DbPushSubscription {
+  userId: string;
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  createdAt: string;
+}
+
 interface DbState {
   users: DbUser[];
   tokens: Record<string, string>; // token -> userId
@@ -66,6 +97,9 @@ interface DbState {
   eventRegistrations: Record<string, string[]>; // eventId -> userId[]
   candidatures: { id: string; projectId: string; userId: string; userName: string; motivation: string; status: string; createdAt: string }[];
   setupInvites: DbSetupInvite[];
+  notifications: DbNotification[];
+  notificationPreferences: Record<string, Partial<NotificationPreferences>>;
+  pushSubscriptions: DbPushSubscription[];
 }
 
 function normalizeEmail(email: string): string {
@@ -557,6 +591,9 @@ const SEED_DATA: DbState = {
   eventRegistrations: {},
   candidatures: [],
   setupInvites: [],
+  notifications: [],
+  notificationPreferences: {},
+  pushSubscriptions: [],
 };
 
 const EMPTY_DB: DbState = {
@@ -572,6 +609,9 @@ const EMPTY_DB: DbState = {
   eventRegistrations: {},
   candidatures: [],
   setupInvites: [],
+  notifications: [],
+  notificationPreferences: {},
+  pushSubscriptions: [],
 };
 
 const DB_SCHEMA_SQL = `
@@ -664,6 +704,9 @@ function normalizeDbState(state: Partial<DbState>): DbState {
     ...structuredClone(EMPTY_DB),
     ...state,
     setupInvites: Array.isArray(state.setupInvites) ? state.setupInvites : [],
+    notifications: Array.isArray(state.notifications) ? state.notifications : [],
+    notificationPreferences: state.notificationPreferences || {},
+    pushSubscriptions: Array.isArray(state.pushSubscriptions) ? state.pushSubscriptions : [],
   };
   normalized.users = normalized.users.filter(user => !BUILT_IN_USER_IDS.has(user.id));
   normalized.projects = normalized.projects.filter(project => !DEMO_PROJECT_IDS.has(project.id));
@@ -865,6 +908,176 @@ function saveDb(): Promise<void> {
   const queuedWrite = saveQueue.then(write);
   saveQueue = queuedWrite.catch(() => undefined);
   return queuedWrite;
+}
+
+const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  projectEnabled: true,
+  eventEnabled: true,
+  projectTitleTemplate: 'Nouveau projet proposé',
+  projectMessageTemplate: 'Le projet « {title} » vient d’être proposé.',
+  eventTitleTemplate: 'Nouvel événement',
+  eventMessageTemplate: 'L’événement « {title} » est prévu le {date}.',
+};
+
+function getNotificationPreferences(userId: string): NotificationPreferences {
+  const saved = db.notificationPreferences[userId] || {};
+  return {
+    ...DEFAULT_NOTIFICATION_PREFERENCES,
+    projectEnabled: typeof saved.projectEnabled === 'boolean'
+      ? saved.projectEnabled
+      : DEFAULT_NOTIFICATION_PREFERENCES.projectEnabled,
+    eventEnabled: typeof saved.eventEnabled === 'boolean'
+      ? saved.eventEnabled
+      : DEFAULT_NOTIFICATION_PREFERENCES.eventEnabled,
+    projectTitleTemplate: typeof saved.projectTitleTemplate === 'string'
+      ? saved.projectTitleTemplate
+      : DEFAULT_NOTIFICATION_PREFERENCES.projectTitleTemplate,
+    projectMessageTemplate: typeof saved.projectMessageTemplate === 'string'
+      ? saved.projectMessageTemplate
+      : DEFAULT_NOTIFICATION_PREFERENCES.projectMessageTemplate,
+    eventTitleTemplate: typeof saved.eventTitleTemplate === 'string'
+      ? saved.eventTitleTemplate
+      : DEFAULT_NOTIFICATION_PREFERENCES.eventTitleTemplate,
+    eventMessageTemplate: typeof saved.eventMessageTemplate === 'string'
+      ? saved.eventMessageTemplate
+      : DEFAULT_NOTIFICATION_PREFERENCES.eventMessageTemplate,
+  };
+}
+
+interface PushDelivery {
+  subscription: DbPushSubscription;
+  payload: { title: string; body: string; url: string };
+}
+
+function createNotificationsForActiveUsers(
+  kind: NotificationKind,
+  sourceTitle: string,
+  sourceDate: string,
+  actorId: string
+): PushDelivery[] {
+  const isProject = kind === 'new_project';
+  const deliveries: PushDelivery[] = [];
+  const createdAt = new Date().toISOString();
+
+  for (const user of db.users) {
+    if (user.status !== 'actif' || user.id === actorId) continue;
+
+    const preferences = getNotificationPreferences(user.id);
+    if (isProject ? !preferences.projectEnabled : !preferences.eventEnabled) continue;
+
+    const title = renderNotificationTemplate(
+      isProject ? preferences.projectTitleTemplate : preferences.eventTitleTemplate,
+      sourceTitle,
+      sourceDate
+    );
+    const message = renderNotificationTemplate(
+      isProject ? preferences.projectMessageTemplate : preferences.eventMessageTemplate,
+      sourceTitle,
+      sourceDate
+    );
+    const notification: DbNotification = {
+      id: crypto.randomUUID(),
+      userId: user.id,
+      kind,
+      title,
+      message,
+      url: '/notifications',
+      createdAt,
+    };
+    db.notifications.unshift(notification);
+    const retainedIds = new Set(
+      db.notifications
+        .filter(item => item.userId === user.id)
+        .slice(0, 200)
+        .map(item => item.id)
+    );
+    db.notifications = db.notifications.filter(
+      item => item.userId !== user.id || retainedIds.has(item.id)
+    );
+
+    for (const subscription of db.pushSubscriptions) {
+      if (subscription.userId === user.id) {
+        deliveries.push({
+          subscription,
+          payload: { title, body: message, url: notification.url },
+        });
+      }
+    }
+  }
+
+  return deliveries;
+}
+
+function getVapidConfiguration(): { publicKey: string; privateKey: string; subject: string } | null {
+  const publicKey = process.env.VAPID_PUBLIC_KEY?.trim();
+  const privateKey = process.env.VAPID_PRIVATE_KEY?.trim();
+  const subject = process.env.VAPID_SUBJECT?.trim();
+  return publicKey && privateKey && subject ? { publicKey, privateKey, subject } : null;
+}
+
+function isAllowedPushEndpoint(endpoint: string): boolean {
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
+      return false;
+    }
+
+    const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+    return [
+      'fcm.googleapis.com',
+      'fcmregistrations.googleapis.com',
+      'web.push.apple.com',
+      'push.services.mozilla.com',
+      'notify.windows.com',
+    ].includes(hostname) ||
+      hostname.endsWith('.push.services.mozilla.com') ||
+      hostname.endsWith('.notify.windows.com');
+  } catch {
+    return false;
+  }
+}
+
+async function deliverPushNotifications(deliveries: PushDelivery[]): Promise<void> {
+  if (deliveries.length === 0) return;
+
+  const config = getVapidConfiguration();
+  if (!config) {
+    console.error('Web Push non envoyé : VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY et VAPID_SUBJECT doivent être configurés.');
+    return;
+  }
+
+  try {
+    webpush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
+  } catch (error) {
+    console.error('Configuration VAPID invalide :', error);
+    return;
+  }
+  const results = await Promise.allSettled(deliveries.map(async ({ subscription, payload }) =>
+    webpush.sendNotification(subscription, JSON.stringify(payload))
+  ));
+  const expiredEndpoints = new Set<string>();
+
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') {
+      const error = result.reason as { statusCode?: number; message?: string };
+      if (error.statusCode === 404 || error.statusCode === 410) {
+        expiredEndpoints.add(deliveries[index].subscription.endpoint);
+      } else {
+        console.error('Échec de livraison Web Push:', error.message || result.reason);
+      }
+    }
+  });
+
+  if (expiredEndpoints.size > 0) {
+    db.pushSubscriptions = db.pushSubscriptions.filter(
+      subscription => !expiredEndpoints.has(subscription.endpoint)
+    );
+    try {
+      await saveDb();
+    } catch (error) {
+      console.error('Impossible de supprimer les abonnements Web Push expirés:', error);
+    }
+  }
 }
 
 function getPool(): Pool {
@@ -1256,6 +1469,134 @@ async function createApiApp(): Promise<express.Express> {
     res.json({ user: sanitizeUser(req.user!) });
   });
 
+  app.get('/api/notifications', requireAuth, (req: AuthRequest, res) => {
+    const notifications = db.notifications
+      .filter(notification => notification.userId === req.user!.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 100);
+    res.json({ data: notifications });
+  });
+
+  app.get('/api/notifications/non-lues', requireAuth, (req: AuthRequest, res) => {
+    const count = db.notifications.filter(
+      notification => notification.userId === req.user!.id && !notification.readAt
+    ).length;
+    res.json({ count });
+  });
+
+  app.put('/api/notifications/tout-lire', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
+    const readAt = new Date().toISOString();
+    db.notifications.forEach(notification => {
+      if (notification.userId === req.user!.id && !notification.readAt) notification.readAt = readAt;
+    });
+    await saveDb();
+    res.json({ message: 'Notifications marquées comme lues.' });
+  }));
+
+  app.put('/api/notifications/:id/lire', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
+    const notification = db.notifications.find(
+      item => item.id === req.params.id && item.userId === req.user!.id
+    );
+    if (!notification) {
+      res.status(404).json({ message: 'Notification introuvable.' });
+      return;
+    }
+    notification.readAt = notification.readAt || new Date().toISOString();
+    await saveDb();
+    res.json({ data: notification });
+  }));
+
+  app.get('/api/notifications/preferences', requireAuth, (req: AuthRequest, res) => {
+    res.json({ data: getNotificationPreferences(req.user!.id) });
+  });
+
+  app.put('/api/notifications/preferences', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
+    const input = req.body || {};
+    const booleanFields = ['projectEnabled', 'eventEnabled'] as const;
+    const templateFields = [
+      'projectTitleTemplate',
+      'projectMessageTemplate',
+      'eventTitleTemplate',
+      'eventMessageTemplate',
+    ] as const;
+    if (
+      booleanFields.some(field => typeof input[field] !== 'boolean') ||
+      templateFields.some(field =>
+        typeof input[field] !== 'string' ||
+        !input[field].trim() ||
+        input[field].length > (field.endsWith('TitleTemplate') ? 120 : 400)
+      )
+    ) {
+      res.status(400).json({ message: 'Préférences de notification invalides.' });
+      return;
+    }
+    const preferences: NotificationPreferences = {
+      projectEnabled: input.projectEnabled,
+      eventEnabled: input.eventEnabled,
+      projectTitleTemplate: input.projectTitleTemplate.trim(),
+      projectMessageTemplate: input.projectMessageTemplate.trim(),
+      eventTitleTemplate: input.eventTitleTemplate.trim(),
+      eventMessageTemplate: input.eventMessageTemplate.trim(),
+    };
+    db.notificationPreferences[req.user!.id] = preferences;
+    await saveDb();
+    res.json({ data: preferences });
+  }));
+
+  app.get('/api/notifications/push-config', requireAuth, (_req, res) => {
+    const config = getVapidConfiguration();
+    res.json({
+      configured: Boolean(config),
+      ...(config ? { publicKey: config.publicKey } : {}),
+    });
+  });
+
+  app.post('/api/notifications/push-subscriptions', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
+    const { endpoint, keys } = req.body || {};
+    if (!getVapidConfiguration()) {
+      res.status(503).json({ message: 'Les notifications push ne sont pas encore configurées sur le serveur.' });
+      return;
+    }
+    if (
+      typeof endpoint !== 'string' ||
+      endpoint.length > 2048 ||
+      !isAllowedPushEndpoint(endpoint) ||
+      !keys ||
+      typeof keys.p256dh !== 'string' ||
+      typeof keys.auth !== 'string' ||
+      !keys.p256dh ||
+      !keys.auth ||
+      keys.p256dh.length > 200 ||
+      keys.auth.length > 100
+    ) {
+      res.status(400).json({ message: 'Abonnement Web Push invalide ou serveur non configuré.' });
+      return;
+    }
+
+    db.pushSubscriptions = db.pushSubscriptions.filter(item => item.endpoint !== endpoint);
+    db.pushSubscriptions.push({
+      userId: req.user!.id,
+      endpoint,
+      keys: { p256dh: keys.p256dh, auth: keys.auth },
+      createdAt: new Date().toISOString(),
+    });
+    await saveDb();
+    res.status(201).json({ message: 'Cet appareil recevra les notifications autorisées.' });
+  }));
+
+  app.delete('/api/notifications/push-subscriptions', requireAuth, asyncRoute(async (req: AuthRequest, res) => {
+    const endpoint = req.body?.endpoint;
+    if (typeof endpoint !== 'string' || endpoint.length > 2048) {
+      res.status(400).json({ message: 'Abonnement Web Push invalide.' });
+      return;
+    }
+    db.pushSubscriptions = db.pushSubscriptions.filter(
+      item => item.userId !== req.user!.id || item.endpoint !== endpoint
+    );
+    await saveDb();
+    res.json({ message: 'Abonnement Web Push supprimé.' });
+  }));
+
   // =========================================================================
   // 3. ROUTES UTILISATEURS CONNECTÉS (Membre, Chef, Censeur, Admin)
   // =========================================================================
@@ -1300,7 +1641,14 @@ async function createApiApp(): Promise<express.Express> {
       completedTasks: 0,
     };
     db.projects.unshift(proj);
+    const pushDeliveries = createNotificationsForActiveUsers(
+      'new_project',
+      proj.title,
+      '',
+      req.user!.id
+    );
     await saveDb();
+    await deliverPushNotifications(pushDeliveries);
     res.status(201).json({ data: proj });
   }));
 
@@ -1743,7 +2091,7 @@ async function createApiApp(): Promise<express.Express> {
     })
   );
 
-  app.post('/api/admin/events', requireAuth, requirePermission('manage_events'), asyncRoute(async (req, res) => {
+  app.post('/api/admin/events', requireAuth, requirePermission('manage_events'), asyncRoute(async (req: AuthRequest, res) => {
     const { projectId, title, type, date, time, location, description, speaker, capacity, bannerImage } = req.body || {};
     if (
       (projectId !== undefined && (typeof projectId !== 'string' || !db.projects.some(project => project.id === projectId))) ||
@@ -1775,7 +2123,14 @@ async function createApiApp(): Promise<express.Express> {
       isUpcoming: true,
     };
     db.events.unshift(event);
+    const pushDeliveries = createNotificationsForActiveUsers(
+      'new_event',
+      event.title,
+      event.date,
+      req.user!.id
+    );
     await saveDb();
+    await deliverPushNotifications(pushDeliveries);
     res.status(201).json({ data: event });
   }));
 
@@ -2138,6 +2493,9 @@ async function createApiApp(): Promise<express.Express> {
     }
     db.users.splice(idx, 1);
     db.setupInvites = db.setupInvites.filter(invite => invite.userId !== req.params.id);
+    db.notifications = db.notifications.filter(notification => notification.userId !== req.params.id);
+    db.pushSubscriptions = db.pushSubscriptions.filter(subscription => subscription.userId !== req.params.id);
+    delete db.notificationPreferences[req.params.id];
     await saveDb();
     res.json({ message: 'Utilisateur supprimé.' });
   }));

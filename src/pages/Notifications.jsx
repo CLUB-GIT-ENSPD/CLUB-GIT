@@ -1,33 +1,58 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import axios from '../lib/axios';
 import DashboardLayout from '../components/layout/DashboardLayout';
-import { Bell, CheckCircle2, Clock, Info } from 'lucide-react';
+import { Bell, BellRing, CheckCircle2, Clock, Info, Save, Smartphone } from 'lucide-react';
 import { useNotificationStore } from '../stores/useNotificationStore';
+
+const DEFAULT_PREFERENCES = {
+    projectEnabled: true,
+    eventEnabled: true,
+    projectTitleTemplate: 'Nouveau projet proposé',
+    projectMessageTemplate: 'Le projet « {title} » vient d’être proposé.',
+    eventTitleTemplate: 'Nouvel événement',
+    eventMessageTemplate: 'L’événement « {title} » est prévu le {date}.',
+};
+
+function decodeApplicationServerKey(value) {
+    const padding = '='.repeat((4 - value.length % 4) % 4);
+    const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
+    return Uint8Array.from(window.atob(base64), character => character.charCodeAt(0));
+}
 
 export default function Notifications() {
     const addToast = useNotificationStore(state => state.addToast);
+    const { clearUnread, decrementUnread, fetchUnreadCount } = useNotificationStore();
     const [notifications, setNotifications] = useState([]);
     const [nonLues, setNonLues] = useState(0);
+    const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+    const [pushConfigured, setPushConfigured] = useState(false);
+    const [pushSubscribed, setPushSubscribed] = useState(false);
     const [loading, setLoading] = useState(true);
     const [actionLoading, setActionLoading] = useState(false);
-    const { clearUnread, decrementUnread, fetchUnreadCount } = useNotificationStore();
+    const [savingPreferences, setSavingPreferences] = useState(false);
+    const [pushLoading, setPushLoading] = useState(false);
 
     const fetchNotifications = async () => {
         try {
-            const [notifsRes, countRes] = await Promise.all([
-                axios.get('/notifications').catch(() => ({ data: [] })),
-                axios.get('/notifications/non-lues').catch(() => ({ data: { count: 0 } }))
+            const [notifsRes, countRes, preferencesRes, pushConfigRes] = await Promise.all([
+                axios.get('/notifications'),
+                axios.get('/notifications/non-lues'),
+                axios.get('/notifications/preferences'),
+                axios.get('/notifications/push-config'),
             ]);
-            
-            setNotifications(notifsRes.data.data || notifsRes.data || []);
-            
-            let count = 0;
-            if (typeof countRes.data === 'number') count = countRes.data;
-            else if (countRes.data && typeof countRes.data.count === 'number') count = countRes.data.count;
-            
-            setNonLues(count);
+            setNotifications(notifsRes.data.data || []);
+            setNonLues(countRes.data.count || 0);
+            setPreferences({ ...DEFAULT_PREFERENCES, ...preferencesRes.data.data });
+            setPushConfigured(pushConfigRes.data.configured === true);
+            if ('serviceWorker' in navigator && 'PushManager' in window) {
+                navigator.serviceWorker.ready
+                    .then(registration => registration.pushManager.getSubscription())
+                    .then(subscription => setPushSubscribed(Boolean(subscription)))
+                    .catch(err => console.error('Erreur lors de la lecture de l’abonnement push', err));
+            }
         } catch (err) {
-            console.error(err);
+            console.error('Erreur lors du chargement des notifications', err);
+            addToast("Impossible de charger les notifications.", 'error');
         } finally {
             setLoading(false);
         }
@@ -35,63 +60,130 @@ export default function Notifications() {
 
     useEffect(() => {
         fetchNotifications();
-        fetchUnreadCount(); // sync global store with backend
+        fetchUnreadCount();
     }, []);
+
+    const updatePreference = (field, value) => {
+        setPreferences(current => ({ ...current, [field]: value }));
+    };
+
+    const handleSavePreferences = async (event) => {
+        event.preventDefault();
+        setSavingPreferences(true);
+        try {
+            const response = await axios.put('/notifications/preferences', preferences);
+            setPreferences({ ...DEFAULT_PREFERENCES, ...response.data.data });
+            addToast('Préférences enregistrées.', 'success');
+        } catch (err) {
+            console.error('Erreur lors de l’enregistrement des préférences', err);
+            addToast("Impossible d’enregistrer vos préférences.", 'error');
+        } finally {
+            setSavingPreferences(false);
+        }
+    };
+
+    const handlePushToggle = async () => {
+        setPushLoading(true);
+        try {
+            const nextEnabled = !pushSubscribed;
+
+            if (nextEnabled) {
+                if (
+                    !pushConfigured ||
+                    !window.isSecureContext ||
+                    !('serviceWorker' in navigator) ||
+                    !('Notification' in window) ||
+                    !('PushManager' in window)
+                ) {
+                    throw new Error('Les notifications push ne sont pas configurées ou prises en charge sur cet appareil.');
+                }
+
+                let permission = Notification.permission;
+                if (permission === 'default') permission = await Notification.requestPermission();
+                if (permission !== 'granted') {
+                    throw new Error('Autorisez les notifications dans les réglages de votre navigateur.');
+                }
+
+                const registration = await navigator.serviceWorker.ready;
+                const configResponse = await axios.get('/notifications/push-config');
+                const subscription = await registration.pushManager.getSubscription();
+                const activeSubscription = subscription || await registration.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: decodeApplicationServerKey(configResponse.data.publicKey),
+                });
+                const serialized = activeSubscription.toJSON();
+                await axios.post('/notifications/push-subscriptions', {
+                    endpoint: activeSubscription.endpoint,
+                    keys: serialized.keys,
+                });
+            } else if ('serviceWorker' in navigator && 'PushManager' in window) {
+                const registration = await navigator.serviceWorker.ready;
+                const subscription = await registration.pushManager.getSubscription();
+                if (subscription) {
+                    await axios.delete('/notifications/push-subscriptions', {
+                        data: { endpoint: subscription.endpoint },
+                    });
+                    await subscription.unsubscribe();
+                }
+            }
+
+            setPushSubscribed(nextEnabled);
+            addToast(nextEnabled ? 'Notifications sur cet appareil activées.' : 'Notifications sur cet appareil désactivées.', 'success');
+        } catch (err) {
+            console.error('Erreur lors du réglage des notifications push', err);
+            addToast(err.message || "Impossible de modifier les notifications de cet appareil.", 'error');
+        } finally {
+            setPushLoading(false);
+        }
+    };
 
     const handleToutLire = async () => {
         setActionLoading(true);
         try {
             await axios.put('/notifications/tout-lire');
-            setNotifications(notifications.map(n => ({ ...n, lu: true, read_at: new Date().toISOString() })));
+            setNotifications(current => current.map(notification => ({
+                ...notification,
+                readAt: notification.readAt || new Date().toISOString(),
+            })));
             setNonLues(0);
             clearUnread();
         } catch (err) {
-            console.error(err);
-            addToast("Erreur lors de la mise à jour des notifications.", "error");
+            console.error('Erreur lors de la mise à jour des notifications', err);
+            addToast("Erreur lors de la mise à jour des notifications.", 'error');
         } finally {
             setActionLoading(false);
         }
     };
 
-    const handleLireUne = async (id) => {
-        // Optimistic UI update
-        const updated = notifications.map(n => {
-            if (n.id === id && !n.read_at && !n.lu) {
-                return { ...n, lu: true, read_at: new Date().toISOString() };
-            }
-            return n;
-        });
-        
-        const oldNotifs = [...notifications];
-        setNotifications(updated);
-        
-        // Recalculate unread
-        const newCount = updated.filter(n => !n.read_at && !n.lu).length;
-        if (newCount < nonLues) {
-            decrementUnread();
-        }
-        setNonLues(newCount);
+    const handleLireUne = async (notification) => {
+        if (notification.readAt) return;
+        const previousNotifications = notifications;
+        setNotifications(current => current.map(item =>
+            item.id === notification.id ? { ...item, readAt: new Date().toISOString() } : item
+        ));
+        setNonLues(count => Math.max(0, count - 1));
+        decrementUnread();
 
         try {
-            // S'il existe une route spécifique pour lire une seule notification :
-            // await axios.put(`/notifications/${id}/lire`);
-            // Sinon on peut appeler l'API pour être sûr, mais comme c'est pas dans le prompt, on laisse l'optimistic.
+            await axios.put(`/notifications/${encodeURIComponent(notification.id)}/lire`);
         } catch (err) {
-            // Revert on error
-            setNotifications(oldNotifs);
+            console.error('Erreur lors de la lecture de la notification', err);
+            setNotifications(previousNotifications);
+            setNonLues(count => count + 1);
+            fetchUnreadCount();
+            addToast("Impossible de marquer cette notification comme lue.", 'error');
         }
     };
 
     const formatDate = (dateString) => {
         if (!dateString) return '';
-        const d = new Date(dateString);
-        return d.toLocaleDateString() + ' à ' + d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+        const date = new Date(dateString);
+        return date.toLocaleDateString() + ' à ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     };
 
     return (
         <DashboardLayout title="Notifications">
             <div className="max-w-3xl mx-auto space-y-6">
-                
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white/[0.02] backdrop-blur-md p-5 rounded-xl border shadow-sm">
                     <div className="flex items-center">
                         <div className="relative">
@@ -103,11 +195,10 @@ export default function Notifications() {
                             )}
                         </div>
                         <div>
-                            <h1 className="text-2xl font-bold text-white">Centre de Notifications</h1>
+                            <h1 className="text-2xl font-bold text-white">Centre de notifications</h1>
                             <p className="text-slate-400 text-sm">Vous avez {nonLues} notification{nonLues > 1 ? 's' : ''} non lue{nonLues > 1 ? 's' : ''}</p>
                         </div>
                     </div>
-                    
                     <button
                         onClick={handleToutLire}
                         disabled={nonLues === 0 || actionLoading}
@@ -117,6 +208,101 @@ export default function Notifications() {
                         Tout marquer comme lu
                     </button>
                 </div>
+
+                <form onSubmit={handleSavePreferences} className="space-y-5 rounded-xl border border-white/10 bg-white/[0.02] p-5">
+                    <div>
+                        <h2 className="text-lg font-semibold text-white">Préférences personnalisées</h2>
+                        <p className="mt-1 text-sm text-slate-400">Choisissez les alertes et adaptez leur titre et leur message.</p>
+                    </div>
+
+                    <label className="flex items-center gap-3 text-sm text-slate-200">
+                        <input
+                            type="checkbox"
+                            checked={preferences.projectEnabled}
+                            onChange={event => updatePreference('projectEnabled', event.target.checked)}
+                            className="h-4 w-4 accent-indigo-500"
+                        />
+                        Recevoir une notification lorsqu’un nouveau projet est proposé
+                    </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <input
+                            value={preferences.projectTitleTemplate}
+                            onChange={event => updatePreference('projectTitleTemplate', event.target.value)}
+                            maxLength={120}
+                            aria-label="Titre des notifications de projet"
+                            className="rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 text-sm text-white"
+                        />
+                        <textarea
+                            value={preferences.projectMessageTemplate}
+                            onChange={event => updatePreference('projectMessageTemplate', event.target.value)}
+                            maxLength={400}
+                            aria-label="Message des notifications de projet"
+                            rows={2}
+                            className="rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 text-sm text-white"
+                        />
+                    </div>
+
+                    <label className="flex items-center gap-3 text-sm text-slate-200">
+                        <input
+                            type="checkbox"
+                            checked={preferences.eventEnabled}
+                            onChange={event => updatePreference('eventEnabled', event.target.checked)}
+                            className="h-4 w-4 accent-indigo-500"
+                        />
+                        Recevoir une notification lorsqu’un nouvel événement est créé
+                    </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <input
+                            value={preferences.eventTitleTemplate}
+                            onChange={event => updatePreference('eventTitleTemplate', event.target.value)}
+                            maxLength={120}
+                            aria-label="Titre des notifications d’événement"
+                            className="rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 text-sm text-white"
+                        />
+                        <textarea
+                            value={preferences.eventMessageTemplate}
+                            onChange={event => updatePreference('eventMessageTemplate', event.target.value)}
+                            maxLength={400}
+                            aria-label="Message des notifications d’événement"
+                            rows={2}
+                            className="rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 text-sm text-white"
+                        />
+                    </div>
+                    <p className="text-xs text-slate-500">Variables disponibles dans les messages : {'{title}'} et {'{date}'} (pour les événements).</p>
+                    <button
+                        type="submit"
+                        disabled={savingPreferences}
+                        className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                        <Save className="h-4 w-4" />
+                        {savingPreferences ? 'Enregistrement…' : 'Enregistrer mes préférences'}
+                    </button>
+
+                    <div className="border-t border-white/10 pt-4">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex items-start gap-3">
+                                <Smartphone className="mt-0.5 h-5 w-5 text-indigo-400" />
+                                <div>
+                                    <h3 className="text-sm font-semibold text-white">Notifications sur cet appareil</h3>
+                                    <p className="mt-1 text-xs text-slate-400">
+                                        {pushConfigured
+                                            ? 'Autorisez les notifications du navigateur pour les recevoir même lorsque le site est fermé.'
+                                            : 'Le serveur doit être configuré avec ses clés VAPID pour activer les notifications push.'}
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handlePushToggle}
+                                disabled={pushLoading || (!pushConfigured && !pushSubscribed)}
+                                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-indigo-400/30 px-4 py-2 text-sm font-medium text-indigo-200 hover:bg-indigo-500/10 disabled:opacity-50"
+                            >
+                                <BellRing className="h-4 w-4" />
+                                {pushLoading ? 'Mise à jour…' : pushSubscribed ? 'Désactiver sur cet appareil' : 'Activer sur cet appareil'}
+                            </button>
+                        </div>
+                    </div>
+                </form>
 
                 {loading ? (
                     <div className="flex justify-center py-12">
@@ -129,37 +315,32 @@ export default function Notifications() {
                     </div>
                 ) : (
                     <div className="bg-white/[0.02] backdrop-blur-md rounded-xl border shadow-sm divide-y divide-gray-100">
-                        {notifications.map(notif => {
-                            const isUnread = !notif.read_at && !notif.lu;
-                            
+                        {notifications.map(notification => {
+                            const isUnread = !notification.readAt;
                             return (
-                                <div 
-                                    key={notif.id} 
-                                    onClick={() => isUnread && handleLireUne(notif.id)}
-                                    className={`p-5 flex items-start transition-colors ${isUnread ? 'bg-indigo-500/10/50 cursor-pointer hover:bg-indigo-500/10' : 'bg-white/[0.02] backdrop-blur-md'}`}
+                                <div
+                                    key={notification.id}
+                                    onClick={() => isUnread && handleLireUne(notification)}
+                                    className={`p-5 flex items-start transition-colors ${isUnread ? 'bg-indigo-500/10 cursor-pointer hover:bg-indigo-500/15' : 'bg-white/[0.02]'}`}
                                 >
-                                    <div className={`mt-1 mr-4 rounded-full p-2 ${isUnread ? 'bg-indigo-500/20 text-indigo-600' : 'bg-white/[0.02] text-slate-400'}`}>
+                                    <div className={`mt-1 mr-4 rounded-full p-2 ${isUnread ? 'bg-indigo-500/20 text-indigo-400' : 'bg-white/[0.02] text-slate-400'}`}>
                                         <Info className="w-5 h-5" />
                                     </div>
                                     <div className="flex-1">
                                         <div className="flex justify-between items-start mb-1">
                                             <h4 className={`text-base ${isUnread ? 'font-bold text-white' : 'font-medium text-slate-300'}`}>
-                                                {notif.titre || 'Notification'}
+                                                {notification.title || 'Notification'}
                                             </h4>
                                             <span className="text-xs text-slate-400 whitespace-nowrap ml-4 flex items-center">
                                                 <Clock className="w-3 h-3 mr-1" />
-                                                {formatDate(notif.created_at)}
+                                                {formatDate(notification.createdAt)}
                                             </span>
                                         </div>
                                         <p className={`text-sm ${isUnread ? 'text-white' : 'text-slate-400'}`}>
-                                            {notif.message || notif.data?.message || 'Aucun détail fourni.'}
+                                            {notification.message || 'Aucun détail fourni.'}
                                         </p>
                                     </div>
-                                    {isUnread && (
-                                        <div className="ml-4 flex-shrink-0 flex items-center self-center">
-                                            <span className="w-2.5 h-2.5 bg-indigo-600 rounded-full"></span>
-                                        </div>
-                                    )}
+                                    {isUnread && <span className="ml-4 mt-2 h-2.5 w-2.5 shrink-0 rounded-full bg-indigo-600" />}
                                 </div>
                             );
                         })}
